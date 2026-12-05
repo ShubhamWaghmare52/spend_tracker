@@ -299,11 +299,13 @@ private val bankCodes = listOf(
     "ESAFBK" to "ESAF Bank", "UTKSFB" to "Utkarsh Bank", "AIRBNK" to "Airtel Payments Bank", "FINOBK" to "Fino Payments Bank",
     "NSDLPB" to "NSDL Payments Bank", "DOPBNK" to "India Post", "SLICE" to "slice",
 )
+private const val STATEMENT_PREFIX = com.shubham.spendtracker.statement.BankStatement.SOURCE_PREFIX
 private val dltSender = Regex("""^[A-Z]{2}-([A-Z0-9]+)(?:-[A-Z])?$""")
 
-/** Turns "AD-HDFCBK-S + Google Pay" into "HDFC Bank · Google Pay". */
+/** Turns "AD-HDFCBK-S + Google Pay" into "HDFC Bank · Google Pay", and "Statement: HDFC Bank" into "HDFC Bank statement". */
 fun sourceLabel(sourceApp: String): String =
     sourceApp.split(" + ").map { part ->
+        if (part.startsWith(STATEMENT_PREFIX)) return@map part.removePrefix(STATEMENT_PREFIX) + " statement"
         val code = dltSender.find(part.trim())?.groupValues?.get(1) ?: return@map part.trim()
         bankCodes.firstOrNull { code.contains(it.first) }?.second ?: code
     }.distinct().joinToString(" · ")
@@ -311,6 +313,7 @@ fun sourceLabel(sourceApp: String): String =
 /** The bank behind a source like "JK-BOBSMS-S + Google Pay" ("Bank of Baroda"); null for app-only sources. */
 fun bankName(sourceApp: String): String? =
     sourceApp.split(" + ").firstNotNullOfOrNull { part ->
+        if (part.startsWith(STATEMENT_PREFIX)) return@firstNotNullOfOrNull part.removePrefix(STATEMENT_PREFIX)
         val code = dltSender.find(part.trim())?.groupValues?.get(1) ?: return@firstNotNullOfOrNull null
         bankCodes.firstOrNull { code.contains(it.first) }?.second
     }

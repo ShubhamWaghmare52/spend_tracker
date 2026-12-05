@@ -18,4 +18,10 @@ class BankLabelTest {
     @Test fun appOnlySourcesHaveNoBank() {
         assertNull(bankName("Google Pay"))
     }
+
+    @Test fun statementSourcesNameTheirBank() {
+        assertEquals("HDFC Bank", bankName("Statement: HDFC Bank"))
+        assertEquals("HDFC Bank statement", sourceLabel("Statement: HDFC Bank"))
+        assertEquals("HDFC Bank statement · Google Pay", sourceLabel("Statement: HDFC Bank + Google Pay"))
+    }
 }

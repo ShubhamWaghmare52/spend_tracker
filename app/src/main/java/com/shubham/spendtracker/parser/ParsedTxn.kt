@@ -2,7 +2,8 @@ package com.shubham.spendtracker.parser
 
 enum class TxnType { DEBIT, CREDIT }
 
-enum class TxnSource { SMS, NOTIFICATION, MANUAL }
+/** Where a payment came from. STATEMENT: a bank statement the user imported (see the statement package). */
+enum class TxnSource { SMS, NOTIFICATION, MANUAL, STATEMENT }
 
 /** A payment extracted from an SMS or notification, before it is stored. */
 data class ParsedTxn(

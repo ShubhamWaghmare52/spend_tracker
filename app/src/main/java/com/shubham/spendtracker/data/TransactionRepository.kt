@@ -8,6 +8,8 @@ import com.shubham.spendtracker.parser.ParsedUpcoming
 import com.shubham.spendtracker.parser.SmsParser
 import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
+import com.shubham.spendtracker.statement.BankStatement
+import com.shubham.spendtracker.statement.StatementImport
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -112,7 +114,7 @@ class TransactionRepository(private val dao: TransactionDao) {
 
     private suspend fun ownPayees(): List<String> = Categorizer.ownPayees(dao.inCategory(Categorizer.SELF))
 
-    private suspend fun insertNew(parsed: ParsedTxn): Transaction {
+    private suspend fun insertNew(parsed: ParsedTxn, category: String? = null): Transaction {
         // A UPI ID a UPI app has named before shows that name; a category picked under either is kept.
         val known = parsed.merchant?.takeIf { '@' in it }?.let { dao.payeeName(it.trim().lowercase()) }
         val merchant = known ?: parsed.merchant
@@ -128,7 +130,7 @@ class TransactionRepository(private val dao: TransactionDao) {
                 sourceApp = parsed.sourceApp,
                 timestamp = parsed.timestamp,
                 upiRef = parsed.upiRef,
-                category = remembered
+                category = remembered ?: category
                     ?: Categorizer.categorize(parsed.type, merchant, parsed.rawText, ownPayees()),
                 rawText = parsed.rawText,
             )
@@ -270,6 +272,20 @@ class TransactionRepository(private val dao: TransactionDao) {
     }
 
     suspend fun allOnce(): List<Transaction> = dao.all()
+
+    /**
+     * Adds a bank statement's payments that aren't recorded yet (see [StatementImport]): the ones with no SMS
+     * or notification, such as small UPI payments banks no longer send an SMS for. Returns how many were
+     * added and how many were already here.
+     */
+    suspend fun importStatement(statement: BankStatement): StatementImport.Plan = ingestLock.withLock {
+        val plan = StatementImport.plan(statement, dao.all())
+        for (row in plan.add) {
+            insertNew(row.parsed, row.category)
+            linkSelfTransfer(row.parsed.upiRef)
+        }
+        plan
+    }
 
     /** Every payment and every split, for a backup. */
     suspend fun backupCsv(): Pair<String, Int> {

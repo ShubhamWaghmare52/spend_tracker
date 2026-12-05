@@ -24,8 +24,8 @@ android {
         applicationId = "com.shubham.spendtracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "1.9.3"
+        versionCode = 22
+        versionName = "1.10"
     }
 
     signingConfigs {
@@ -94,4 +94,6 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.room:room-testing:2.6.1")
     testImplementation("androidx.test:core:1.6.1")
+    // Writes made-up .xls statements for the statement reader tests (not shipped in the app).
+    testImplementation("org.apache.poi:poi:5.4.0")
 }

@@ -1,0 +1,85 @@
+package com.shubham.spendtracker.statement
+
+import com.shubham.spendtracker.data.Transaction
+import com.shubham.spendtracker.parser.ParsedTxn
+import com.shubham.spendtracker.parser.TxnSource
+import com.shubham.spendtracker.ui.bankName
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+
+/**
+ * Decides which statement lines are new. A line is already recorded when a payment has its UPI
+ * reference, or failing that the same amount and direction within a day either side, on this account
+ * or with no bank known (a UPI app's notification); each recorded payment answers for one line only.
+ */
+object StatementImport {
+    /** A line to add, with the category the narration settles (cash, interest, own transfers), if any. */
+    data class NewRow(val parsed: ParsedTxn, val category: String?)
+
+    data class Plan(val add: List<NewRow>, val alreadyHere: Int)
+
+    fun plan(statement: BankStatement, existing: List<Transaction>, zone: ZoneId = ZoneId.systemDefault()): Plan {
+        fun dateOf(t: Transaction) = Instant.ofEpochMilli(t.timestamp).atZone(zone).toLocalDate()
+        val onAccount = existing.filter { t ->
+            val bank = if (t.sourceApp.startsWith(BankStatement.SOURCE_PREFIX)) t.sourceApp.removePrefix(BankStatement.SOURCE_PREFIX) else bankName(t.sourceApp)
+            (bank == null || bank == statement.bank) && (t.accountLast4 == null || statement.last4 == null || t.accountLast4 == statement.last4)
+        }
+        val used = HashSet<Long>()
+        val readings = statement.lines.map { Narration.read(it, statement.holder) }
+        val rawTexts = statement.lines.map { rawText(statement, it) }
+
+        // First pass: which lines are already recorded, and by which payment.
+        val matchedAt = arrayOfNulls<Long>(statement.lines.size)
+        statement.lines.forEachIndexed { i, line ->
+            val ref = readings[i].upiRef
+            val hit = existing.firstOrNull { it.id !in used && it.rawText == rawTexts[i] } // this statement imported before
+                ?: ref?.let { r -> existing.firstOrNull { it.id !in used && it.upiRef == r && it.type == line.type } }
+                ?: onAccount
+                    .filter { it.id !in used && it.amountPaise == line.amountPaise && it.type == line.type }
+                    .filter { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) <= 1 }
+                    .minByOrNull { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) }
+            if (hit != null) {
+                used += hit.id
+                matchedAt[i] = hit.timestamp
+            }
+        }
+
+        // Second pass: new lines get a time next to the recorded payments around them on the same day
+        // (the statement keeps their order), so balance checks see them where they happened.
+        val add = mutableListOf<NewRow>()
+        statement.lines.forEachIndexed { i, line ->
+            if (matchedAt[i] != null) return@forEachIndexed
+            val dayStart = line.date.atStartOfDay(zone).toInstant().toEpochMilli()
+            val dayEnd = line.date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
+            fun sameDay(j: Int) = statement.lines[j].date == line.date && matchedAt[j] != null && matchedAt[j]!! in dayStart..dayEnd
+            val before = (i - 1 downTo 0).takeWhile { statement.lines[it].date == line.date }.firstOrNull(::sameDay)
+            val after = (i + 1 until statement.lines.size).takeWhile { statement.lines[it].date == line.date }.firstOrNull(::sameDay)
+            val ts = when {
+                before != null -> matchedAt[before]!! + (i - before) * 1000L
+                after != null -> matchedAt[after]!! - (after - i) * 1000L
+                else -> dayStart + 12 * 60 * 60 * 1000L + i * 1000L
+            }.coerceIn(dayStart, dayEnd)
+            add += NewRow(
+                ParsedTxn(
+                    amountPaise = line.amountPaise,
+                    type = line.type,
+                    merchant = readings[i].payee,
+                    accountLast4 = statement.last4,
+                    upiRef = readings[i].upiRef,
+                    timestamp = ts,
+                    source = TxnSource.STATEMENT,
+                    sourceApp = statement.sourceApp,
+                    rawText = rawTexts[i],
+                ),
+                readings[i].category,
+            )
+        }
+        return Plan(add, statement.lines.size - add.size)
+    }
+
+    /** The line as the payment's "original message": the statement's own words, without its balance. */
+    fun rawText(statement: BankStatement, line: StatementLine): String =
+        "${statement.bank} statement, ${line.date}: ${line.narration}" + (line.ref?.let { " (ref $it)" } ?: "")
+}

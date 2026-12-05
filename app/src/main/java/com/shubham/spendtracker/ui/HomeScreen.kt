@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -162,6 +163,9 @@ fun HomeScreen(
     actions: TxnActions,
     onOpenSplits: () -> Unit,
     onOpenReview: () -> Unit,
+    statementDue: Boolean = false,
+    onImportStatement: () -> Unit = {},
+    onPutOffStatement: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var period by rememberSaveable { mutableStateOf(Period.WEEK) }
@@ -285,6 +289,11 @@ fun HomeScreen(
             Entrance(2, playIntro) {
                 BalanceCheckCard(gaps, onAdd = { addingPayment = paymentFor(it) }, onDismiss = { onDismissGap(it.key) })
             }
+        }
+
+        // Once a month: import last month's statement for the small payments banks don't send an SMS for
+        if (statementDue) {
+            Entrance(2, playIntro) { StatementNudge(onImportStatement, onPutOffStatement) }
         }
 
         // Chart, or today's list
@@ -921,6 +930,31 @@ private fun UpcomingCard(
             }
         }
         repeating.take(5).forEach { r -> RecurringRow(r) { onOpenRepeating(r) } }
+    }
+}
+
+@Composable
+private fun StatementNudge(onImport: () -> Unit, onPutOff: () -> Unit) {
+    val lastMonth = java.time.YearMonth.now().minusMonths(1).month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH)
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🧾", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Import $lastMonth's HDFC statement", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "UPI payments of ₹500 or less don't get an SMS. The statement fills them in.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onPutOff, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
+                TextButton(onClick = onImport, modifier = Modifier.heightIn(min = 48.dp)) { Text("Import") }
+            }
+        }
     }
 }
 

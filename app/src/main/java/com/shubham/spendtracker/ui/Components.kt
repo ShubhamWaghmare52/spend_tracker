@@ -158,7 +158,8 @@ fun TxnRow(t: Transaction, onClick: () -> Unit, showDay: Boolean = false) {
                     append(t.category)
                     append(" · ")
                     if (showDay) append(relativeDay(t.timestamp)).append(", ")
-                    append(formatTime(t.timestamp))
+                    // A statement gives the day, not the time.
+                    if (t.source == TxnSource.STATEMENT) append("from statement") else append(formatTime(t.timestamp))
                     t.tagList.firstOrNull()?.let { append(" · #").append(it) }
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -332,7 +333,10 @@ fun TxnDetailSheet(
                 fontWeight = FontWeight.SemiBold,
                 color = amountColor(txn),
             )
-            Text(formatDateTime(txn.timestamp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (txn.source == TxnSource.STATEMENT) "${relativeDay(txn.timestamp)} · time not in the statement" else formatDateTime(txn.timestamp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             Spacer(Modifier.height(20.dp))
             val rows = buildList {

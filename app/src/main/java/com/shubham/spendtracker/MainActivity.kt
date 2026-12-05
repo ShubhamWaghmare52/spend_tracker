@@ -281,6 +281,16 @@ class MainActivity : FragmentActivity() {
                 val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) app.appScope.launch { importBackup(uri) }
                 }
+                val statementLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) app.appScope.launch { importStatement(uri) }
+                }
+                val launchStatementPicker = {
+                    statementLauncher.launch(arrayOf("application/vnd.ms-excel", "application/octet-stream", "application/x-msexcel"))
+                }
+                val statementState by com.shubham.spendtracker.statement.StatementReminder.state(context).collectAsStateWithLifecycle()
+                // The monthly nudge only makes sense for someone with an HDFC account, the bank it can read.
+                val hasHdfc = remember(txns) { txns.any { com.shubham.spendtracker.ui.bankName(it.sourceApp) == com.shubham.spendtracker.statement.HdfcStatement.BANK } }
+                val statementDue = hasHdfc && statementState?.let { com.shubham.spendtracker.statement.StatementReminder.due(it, LocalDate.now()) } == true
                 val setCategory: (Transaction, String) -> Unit = { t, c -> app.appScope.launch { app.repository.setCategory(t, c) } }
                 val splits by app.repository.splits.collectAsStateWithLifecycle(emptyList())
                 val overview by androidx.lifecycle.viewmodel.compose.viewModel<com.shubham.spendtracker.ui.OverviewViewModel>().insights.collectAsStateWithLifecycle()
@@ -441,6 +451,8 @@ class MainActivity : FragmentActivity() {
                                     Toast.makeText(context, "Backing up…", Toast.LENGTH_SHORT).show()
                                 },
                                 onTurnOffBackup = { AutoBackup.disable(context) },
+                                lastStatementImport = statementState?.lastImportAt ?: 0L,
+                                onImportStatement = launchStatementPicker,
                                 modifier = m,
                             )
                             shownTab == TAB_OVERVIEW -> HomeScreen(
@@ -493,6 +505,9 @@ class MainActivity : FragmentActivity() {
                                 actions = actions,
                                 onOpenSplits = { tab = TAB_SPLITS },
                                 onOpenReview = { page = Page.WRAPPED },
+                                statementDue = statementDue,
+                                onImportStatement = launchStatementPicker,
+                                onPutOffStatement = { com.shubham.spendtracker.statement.StatementReminder.putOff(context) },
                                 modifier = m,
                             )
                             else -> TransactionsScreen(txns, splits, actions, m)
@@ -569,6 +584,26 @@ class MainActivity : FragmentActivity() {
             "That file isn't a Spend Tracker backup"
         } catch (e: Exception) {
             "Couldn't read the backup"
+        }
+        toast(message)
+    }
+
+    /** Reads a bank statement the user picked and adds the payments that aren't recorded yet. */
+    private suspend fun importStatement(uri: Uri) {
+        val message = try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("no stream")
+            val statement = com.shubham.spendtracker.statement.HdfcStatement.parse(com.shubham.spendtracker.statement.XlsReader.read(bytes))
+            val plan = spendApp.repository.importStatement(statement)
+            com.shubham.spendtracker.statement.StatementReminder.imported(this)
+            val added = plan.add.size
+            when {
+                added == 0 -> "All ${plan.alreadyHere} payments in this statement were already here"
+                else -> "Added $added ${if (added == 1) "payment" else "payments"} from your ${statement.bank} statement · ${plan.alreadyHere} were already here"
+            }
+        } catch (e: IllegalArgumentException) {
+            e.message ?: "That file isn't a statement this app can read"
+        } catch (e: Exception) {
+            "Couldn't read the statement"
         }
         toast(message)
     }

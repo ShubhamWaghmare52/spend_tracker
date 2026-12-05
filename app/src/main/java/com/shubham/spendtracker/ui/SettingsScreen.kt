@@ -66,6 +66,8 @@ fun SettingsScreen(
     onChooseBackupFolder: () -> Unit,
     onBackUpNow: () -> Unit,
     onTurnOffBackup: () -> Unit,
+    lastStatementImport: Long,
+    onImportStatement: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -166,6 +168,17 @@ fun SettingsScreen(
                 "🚨", "Unusual payment alerts", "Payments that look out of character",
                 settings.unusualAlerts, onToggleUnusualAlerts,
                 info = "Notifies you about a payment much bigger than usual, a large first payment to someone new, or one late at night.",
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        SettingsGroup("Bank statements") {
+            ActionRow(
+                "🧾", "Import a bank statement",
+                if (lastStatementImport > 0) "Last imported: ${relativeDay(lastStatementImport)}" else "HDFC Bank .xls from net banking",
+                onImportStatement,
+                info = "Banks don't send an SMS for UPI payments of ₹500 or less. Import your statement now and then " +
+                    "(HDFC net banking → Statement → download as XLS) and the payments missing here are added. " +
+                    "Ones already here are skipped. Only the payments are read: not your address, customer ID or full account number.",
             )
         }
         Spacer(Modifier.height(16.dp))

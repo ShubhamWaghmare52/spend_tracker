@@ -18,23 +18,26 @@ object StatementImport {
     /** A line to add, with the category the narration settles (cash, interest, own transfers), if any. */
     data class NewRow(val parsed: ParsedTxn, val category: String?)
 
-    data class Plan(val add: List<NewRow>, val alreadyHere: Int)
+    /** [bank]: the statement's bank, or the one its already-recorded payments are from when the file didn't say. */
+    data class Plan(val add: List<NewRow>, val alreadyHere: Int, val bank: String?)
 
     fun plan(statement: BankStatement, existing: List<Transaction>, zone: ZoneId = ZoneId.systemDefault()): Plan {
         fun dateOf(t: Transaction) = Instant.ofEpochMilli(t.timestamp).atZone(zone).toLocalDate()
+        fun bankOf(t: Transaction) = if (t.sourceApp.startsWith(BankStatement.SOURCE_PREFIX)) t.sourceApp.removePrefix(BankStatement.SOURCE_PREFIX).takeIf { it != BankStatement.UNKNOWN_BANK } else bankName(t.sourceApp)
         val onAccount = existing.filter { t ->
-            val bank = if (t.sourceApp.startsWith(BankStatement.SOURCE_PREFIX)) t.sourceApp.removePrefix(BankStatement.SOURCE_PREFIX) else bankName(t.sourceApp)
-            (bank == null || bank == statement.bank) && (t.accountLast4 == null || statement.last4 == null || t.accountLast4 == statement.last4)
+            val bank = bankOf(t)
+            (bank == null || statement.bank == null || bank == statement.bank) && (t.accountLast4 == null || statement.last4 == null || t.accountLast4 == statement.last4)
         }
         val used = HashSet<Long>()
-        val readings = statement.lines.map { Narration.read(it, statement.holder) }
-        val rawTexts = statement.lines.map { rawText(statement, it) }
+        val keys = statement.lines.map { lineKey(it) }
 
         // First pass: which lines are already recorded, and by which payment.
         val matchedAt = arrayOfNulls<Long>(statement.lines.size)
+        val matched = mutableListOf<Transaction>()
+        val firstReadings = statement.lines.map { Narration.read(it, statement.holder, statement.bank) }
         statement.lines.forEachIndexed { i, line ->
-            val ref = readings[i].upiRef
-            val hit = existing.firstOrNull { it.id !in used && it.rawText == rawTexts[i] } // this statement imported before
+            val ref = firstReadings[i].upiRef
+            val hit = existing.firstOrNull { it.id !in used && it.source == TxnSource.STATEMENT && lineKey(it.rawText) == keys[i] } // this statement imported before
                 ?: ref?.let { r -> existing.firstOrNull { it.id !in used && it.upiRef == r && it.type == line.type } }
                 ?: onAccount
                     .filter { it.id !in used && it.amountPaise == line.amountPaise && it.type == line.type }
@@ -43,8 +46,15 @@ object StatementImport {
             if (hit != null) {
                 used += hit.id
                 matchedAt[i] = hit.timestamp
+                matched += hit
             }
         }
+
+        // A file that doesn't name its bank is from the bank most of its recorded payments came by SMS from.
+        val bank = statement.bank ?: matched.mapNotNull(::bankOf).groupingBy { it }.eachCount()
+            .filter { it.value >= 3 }.maxByOrNull { it.value }?.key
+        val filed = statement.copy(bank = bank)
+        val readings = if (bank == statement.bank) firstReadings else statement.lines.map { Narration.read(it, statement.holder, bank) }
 
         // Second pass: new lines get a time next to the recorded payments around them on the same day
         // (the statement keeps their order), so balance checks see them where they happened.
@@ -66,20 +76,25 @@ object StatementImport {
                     amountPaise = line.amountPaise,
                     type = line.type,
                     merchant = readings[i].payee,
-                    accountLast4 = statement.last4,
+                    accountLast4 = filed.last4,
                     upiRef = readings[i].upiRef,
                     timestamp = ts,
                     source = TxnSource.STATEMENT,
-                    sourceApp = statement.sourceApp,
-                    rawText = rawTexts[i],
+                    sourceApp = filed.sourceApp,
+                    rawText = rawText(filed, line),
                 ),
                 readings[i].category,
             )
         }
-        return Plan(add, statement.lines.size - add.size)
+        return Plan(add, statement.lines.size - add.size, bank)
     }
 
     /** The line as the payment's "original message": the statement's own words, without its balance. */
     fun rawText(statement: BankStatement, line: StatementLine): String =
-        "${statement.bank} statement, ${line.date}: ${line.narration}" + (line.ref?.let { " (ref $it)" } ?: "")
+        "${statement.bank ?: BankStatement.UNKNOWN_BANK} statement, " + lineKey(line)
+
+    private fun lineKey(line: StatementLine) = "${line.date}: ${line.narration}" + (line.ref?.let { " (ref $it)" } ?: "")
+
+    /** The part of a statement payment's original text that names the line, whatever bank it was filed under. */
+    private fun lineKey(rawText: String) = rawText.substringAfter(" statement, ", "")
 }

@@ -942,7 +942,7 @@ private fun StatementNudge(onImport: () -> Unit, onPutOff: () -> Unit) {
                 Text("🧾", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Import $lastMonth's HDFC statement", fontWeight = FontWeight.SemiBold)
+                    Text("Import $lastMonth's bank statement", fontWeight = FontWeight.SemiBold)
                     Text(
                         "UPI payments of ₹500 or less don't get an SMS. The statement fills them in.",
                         style = MaterialTheme.typography.bodySmall,

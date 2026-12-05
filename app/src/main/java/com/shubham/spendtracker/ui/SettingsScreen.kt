@@ -174,10 +174,10 @@ fun SettingsScreen(
         SettingsGroup("Bank statements") {
             ActionRow(
                 "🧾", "Import a bank statement",
-                if (lastStatementImport > 0) "Last imported: ${relativeDay(lastStatementImport)}" else "HDFC Bank .xls from net banking",
+                if (lastStatementImport > 0) "Last imported: ${relativeDay(lastStatementImport)}" else "Excel or CSV from any bank's net banking",
                 onImportStatement,
                 info = "Banks don't send an SMS for UPI payments of ₹500 or less. Import your statement now and then " +
-                    "(HDFC net banking → Statement → download as XLS) and the payments missing here are added. " +
+                    "(net banking or your bank's app → Statement → download as Excel, XLS or CSV; not PDF) and the payments missing here are added. " +
                     "Ones already here are skipped. Only the payments are read: not your address, customer ID or full account number.",
             )
         }

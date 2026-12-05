@@ -285,12 +285,18 @@ class MainActivity : FragmentActivity() {
                     if (uri != null) app.appScope.launch { importStatement(uri) }
                 }
                 val launchStatementPicker = {
-                    statementLauncher.launch(arrayOf("application/vnd.ms-excel", "application/octet-stream", "application/x-msexcel"))
+                    statementLauncher.launch(
+                        arrayOf(
+                            "application/vnd.ms-excel", "application/x-msexcel", "application/octet-stream",
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "text/csv", "text/comma-separated-values", "text/plain", "text/html", "text/tab-separated-values",
+                        ),
+                    )
                 }
                 val statementState by com.shubham.spendtracker.statement.StatementReminder.state(context).collectAsStateWithLifecycle()
                 // The monthly nudge only makes sense for someone with an HDFC account, the bank it can read.
-                val hasHdfc = remember(txns) { txns.any { com.shubham.spendtracker.ui.bankName(it.sourceApp) == com.shubham.spendtracker.statement.HdfcStatement.BANK } }
-                val statementDue = hasHdfc && statementState?.let { com.shubham.spendtracker.statement.StatementReminder.due(it, LocalDate.now()) } == true
+                val hasBank = remember(txns) { txns.any { com.shubham.spendtracker.ui.bankName(it.sourceApp) != null } }
+                val statementDue = hasBank && statementState?.let { com.shubham.spendtracker.statement.StatementReminder.due(it, LocalDate.now()) } == true
                 val setCategory: (Transaction, String) -> Unit = { t, c -> app.appScope.launch { app.repository.setCategory(t, c) } }
                 val splits by app.repository.splits.collectAsStateWithLifecycle(emptyList())
                 val overview by androidx.lifecycle.viewmodel.compose.viewModel<com.shubham.spendtracker.ui.OverviewViewModel>().insights.collectAsStateWithLifecycle()
@@ -592,13 +598,16 @@ class MainActivity : FragmentActivity() {
     private suspend fun importStatement(uri: Uri) {
         val message = try {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("no stream")
-            val statement = com.shubham.spendtracker.statement.HdfcStatement.parse(com.shubham.spendtracker.statement.XlsReader.read(bytes))
+            val name = runCatching {
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            }.getOrNull()
+            val statement = com.shubham.spendtracker.statement.StatementParser.parse(com.shubham.spendtracker.statement.SheetFile.read(bytes), name)
             val plan = spendApp.repository.importStatement(statement)
             com.shubham.spendtracker.statement.StatementReminder.imported(this)
             val added = plan.add.size
             when {
                 added == 0 -> "All ${plan.alreadyHere} payments in this statement were already here"
-                else -> "Added $added ${if (added == 1) "payment" else "payments"} from your ${statement.bank} statement · ${plan.alreadyHere} were already here"
+                else -> "Added $added ${if (added == 1) "payment" else "payments"} from your ${plan.bank ?: "bank"} statement · ${plan.alreadyHere} were already here"
             }
         } catch (e: IllegalArgumentException) {
             e.message ?: "That file isn't a statement this app can read"

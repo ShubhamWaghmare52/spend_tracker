@@ -1,5 +1,9 @@
 package com.shubham.spendtracker.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
+
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
@@ -41,8 +45,8 @@ private val OnBrand = Color.White
 private val OnBrandMuted = Color.White.copy(alpha = 0.72f)
 
 /**
- * The Overview's focal point, in the same deep-green gradient and mint ring as the
- * launcher icon, splash and widget. The ring is the period's spend against the daily limit scaled to that
+ * The Overview's focal point, in the same indigo gradient and mint ring as the launcher icon, splash
+ * and widget; the card itself turns amber near the limit and red over it, so it reads at a glance. The ring is the period's spend against the daily limit scaled to that
  * period ([ringLimit]); on Week and Month a tick at [ringPace] marks where spending at the daily limit would be by now.
  */
 @Composable
@@ -61,11 +65,19 @@ fun HeroCard(
     amountsHidden: Boolean,
     onToggleHidden: () -> Unit,
 ) {
+    val level = DailyLimit.level(spent, ringLimit)
+    val (from, to) = when (level) {
+        DailyLimit.Level.OK -> BrandGradientStart to BrandGradientEnd
+        DailyLimit.Level.NEAR -> NearGradientStart to NearGradientEnd
+        DailyLimit.Level.OVER -> OverGradientStart to OverGradientEnd
+    }
+    val start by animateColorAsState(from, tween(400), label = "heroStart")
+    val end by animateColorAsState(to, tween(400), label = "heroEnd")
     Box(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(28.dp))
-            .background(Brush.linearGradient(listOf(BrandGradientStart, BrandGradientEnd))),
+            .background(Brush.linearGradient(listOf(start, end))),
     ) {
         Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

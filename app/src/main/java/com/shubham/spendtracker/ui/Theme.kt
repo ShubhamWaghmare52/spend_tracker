@@ -19,38 +19,40 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+// Ink and mint: an indigo brand, so green only ever means money in and coral only means trouble.
 private val Light = lightColorScheme(
-    primary = Color(0xFF1F6F5C),
+    primary = Color(0xFF3D47A0),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFCDEBE1),
-    onPrimaryContainer = Color(0xFF00201A),
-    secondaryContainer = Color(0xFFE6EEEA),
+    primaryContainer = Color(0xFFDDE0FF),
+    onPrimaryContainer = Color(0xFF0E1452),
+    secondaryContainer = Color(0xFFE7E8F4),
     // A touch deeper than the white cards so card edges read clearly in light mode.
-    background = Color(0xFFEEF1EE),
-    surface = Color(0xFFEEF1EE),
+    background = Color(0xFFEFF0F5),
+    surface = Color(0xFFEFF0F5),
     surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF2F4F2),
-    surfaceContainerHigh = Color(0xFFECEFEC),
-    surfaceContainerHighest = Color(0xFFE4E8E5),
-    surfaceVariant = Color(0xFFDDE5E0),
-    outlineVariant = Color(0xFFD5DDD8),
+    surfaceContainerLow = Color(0xFFF3F4F8),
+    surfaceContainerHigh = Color(0xFFECEDF3),
+    surfaceContainerHighest = Color(0xFFE3E5EE),
+    surfaceVariant = Color(0xFFDEE0EB),
+    outlineVariant = Color(0xFFD5D8E4),
     error = Color(0xFFB3261E),
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFF8DD5BF),
-    onPrimary = Color(0xFF00382D),
-    primaryContainer = Color(0xFF0F5144),
-    onPrimaryContainer = Color(0xFFCDEBE1),
-    secondaryContainer = Color(0xFF26302D),
-    background = Color(0xFF111413),
-    surface = Color(0xFF111413),
-    surfaceContainer = Color(0xFF1B1F1D),
-    surfaceContainerLow = Color(0xFF161A18),
-    surfaceContainerHigh = Color(0xFF232825),
-    surfaceContainerHighest = Color(0xFF2B312E),
-    surfaceVariant = Color(0xFF2B312E),
-    outlineVariant = Color(0xFF353C38),
+    primary = Color(0xFFB4BCF5),
+    onPrimary = Color(0xFF1A2060),
+    primaryContainer = Color(0xFF2E3570),
+    onPrimaryContainer = Color(0xFFDDE0FF),
+    secondaryContainer = Color(0xFF262838),
+    background = Color(0xFF111218),
+    surface = Color(0xFF111218),
+    surfaceContainer = Color(0xFF1B1D26),
+    surfaceContainerLow = Color(0xFF16171F),
+    surfaceContainerHigh = Color(0xFF22252F),
+    surfaceContainerHighest = Color(0xFF2A2D3A),
+    surfaceVariant = Color(0xFF2A2D3A),
+    outlineVariant = Color(0xFF343849),
+    error = Color(0xFFFF8A80),
 )
 
 @Composable
@@ -75,8 +77,14 @@ private val TabularTypography = Typography().let { t ->
 }
 
 /** Brand gradient shared by the hero card, launcher icon, splash and widget. */
-val BrandGradientStart = Color(0xFF2A8A72)
-val BrandGradientEnd = Color(0xFF0E4A3C)
+val BrandGradientStart = Color(0xFF3D4485)
+val BrandGradientEnd = Color(0xFF1E2250)
+
+/** The hero card near and over the spending limit: deep amber and deep red, dark enough for white text. */
+val NearGradientStart = Color(0xFF8A5A12)
+val NearGradientEnd = Color(0xFF4A2F06)
+val OverGradientStart = Color(0xFF8E2F2A)
+val OverGradientEnd = Color(0xFF4A1512)
 val BrandMint = Color(0xFF9BF2CF)
 val BrandCoral = Color(0xFFFF8A80)
 val BrandAmber = Color(0xFFFFC86B)
@@ -96,19 +104,20 @@ val SpendCoral: Color
 val WarnAmber: Color
     @Composable @ReadOnlyComposable get() = if (isLightTheme) Color(0xFF9A5B00) else Color(0xFFE09A1A)
 
+// Spread around the colour wheel so neighbouring bars differ; green is kept for Income (money in).
 private val categoryColors = mapOf(
     "Food" to Color(0xFFE76F51),
-    "Groceries" to Color(0xFF7CB342),
-    "Shopping" to Color(0xFF8E6CD9),
-    "Travel" to Color(0xFF2A9D8F),
-    "Fuel" to Color(0xFFB5838D),
     "Bills & Recharge" to Color(0xFFE9A23B),
+    "Groceries" to Color(0xFFB8A32A),
+    "Education" to Color(0xFF7A9A3A),
+    "Travel" to Color(0xFF2A9D8F),
+    "Investments" to Color(0xFF1E88A8),
+    "Health" to Color(0xFF4C7BD9),
+    "Fuel" to Color(0xFF7C8DB5),
+    "Shopping" to Color(0xFF8E6CD9),
+    "Subscriptions" to Color(0xFFB45BCF),
     "Entertainment" to Color(0xFFD9488F),
-    "Health" to Color(0xFF3B82C4),
-    "Education" to Color(0xFF5C6BC0),
-    "Subscriptions" to Color(0xFF7E57C2),
-    "Loans & EMI" to Color(0xFFC0563F),
-    "Investments" to Color(0xFF00897B),
+    "Loans & EMI" to Color(0xFFC23B4A),
     "Rent" to Color(0xFF8D6E63),
     "Cash" to Color(0xFF6D8B74),
     "Transfers" to Color(0xFF78909C),

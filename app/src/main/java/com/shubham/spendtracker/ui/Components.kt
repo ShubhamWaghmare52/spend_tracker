@@ -83,15 +83,9 @@ fun CategoryAvatar(category: String, size: Dp = 42.dp) {
     }
 }
 
-// Mid-tone colours that carry white initials in both light and dark themes.
-private val monogramColors = listOf(
-    Color(0xFF5C6BC0), Color(0xFF26A69A), Color(0xFFEF6C00), Color(0xFF8E24AA),
-    Color(0xFF00897B), Color(0xFFD81B60), Color(0xFF3949AB), Color(0xFF6D4C41),
-    Color(0xFF43A047), Color(0xFFF4511E), Color(0xFF1E88E5), Color(0xFF7CB342),
-)
-
 /**
- * A payee's initials on its own colour, with the category emoji as a small badge.
+ * A payee's initials on one quiet brand tone, with the category emoji as a small badge: the badge carries
+ * the colour, so lists don't turn into a rainbow.
  * Falls back to the plain category tile when there's no payee name.
  */
 @Composable
@@ -105,12 +99,12 @@ fun MerchantAvatar(merchant: String?, category: String, size: Dp = 42.dp, modifi
         Box(
             Modifier
                 .size(size)
-                .background(monogramColors[monogramSlot(merchant, monogramColors.size)], CircleShape),
+                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 monogram(merchant),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = (size.value * 0.36f).sp,
             )

@@ -207,7 +207,8 @@ class MainActivity : FragmentActivity() {
                 applyBars()
                 onDispose {}
             }
-            SpendTheme(dark) {
+            val palette = AppSettings.values(this).collectAsStateWithLifecycle().value?.palette ?: AppSettings.Palette.INK
+            SpendTheme(dark, palette) {
                 val context = LocalContext.current
                 val loaded by app.repository.transactions.collectAsStateWithLifecycle<List<Transaction>?>(null)
                 val txns = loaded ?: emptyList()
@@ -428,6 +429,10 @@ class MainActivity : FragmentActivity() {
                                     if (on) askNotificationPermission()
                                 },
                                 onThemeChange = { mode -> AppSettings.update(context) { it.copy(theme = mode) } },
+                                onPaletteChange = { p ->
+                                    AppSettings.update(context) { it.copy(palette = p) }
+                                    app.appScope.launch { com.shubham.spendtracker.widget.SpendWidget.refresh(context) }
+                                },
                                 onReportProblem = { CrashReporter.send(context, crash = null) },
                                 backup = backupState ?: AutoBackup.State(),
                                 onChooseBackupFolder = { folderLauncher.launch(null) },

@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.StateFlow
 object AppSettings {
     enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+    /** The app's colours: ink and mint (indigo), the original teal, or warm charcoal with amber. */
+    enum class Palette(val label: String) { INK("Ink and mint"), TEAL("Teal"), CHARCOAL("Warm charcoal") }
+
     data class Values(
         /** Ask for fingerprint / face / screen lock when opening the app. */
         val appLock: Boolean = false,
@@ -22,6 +25,8 @@ object AppSettings {
         val theme: ThemeMode = ThemeMode.SYSTEM,
         /** The user's own UPI ID, added to split reminders so friends can pay straight back. */
         val upiId: String = "",
+        /** Colour scheme, applied at once across the app and widget. */
+        val palette: Palette = Palette.INK,
     )
 
     private const val PREFS = "settings"
@@ -43,6 +48,7 @@ object AppSettings {
             .putBoolean("unusual_alerts", next.unusualAlerts)
             .putString("theme", next.theme.name)
             .putString("upi_id", next.upiId)
+            .putString("palette", next.palette.name)
             .apply()
         publish(next)
     }
@@ -61,6 +67,7 @@ object AppSettings {
             unusualAlerts = p.getBoolean("unusual_alerts", true),
             theme = runCatching { ThemeMode.valueOf(p.getString("theme", null) ?: "") }.getOrDefault(ThemeMode.SYSTEM),
             upiId = p.getString("upi_id", null).orEmpty(),
+            palette = runCatching { Palette.valueOf(p.getString("palette", null) ?: "") }.getOrDefault(Palette.INK),
         )
     }
 }

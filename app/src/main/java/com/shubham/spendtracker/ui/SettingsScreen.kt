@@ -27,6 +27,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +60,7 @@ fun SettingsScreen(
     onToggleShowBalances: (Boolean) -> Unit,
     onToggleUnusualAlerts: (Boolean) -> Unit,
     onThemeChange: (AppSettings.ThemeMode) -> Unit,
+    onPaletteChange: (AppSettings.Palette) -> Unit,
     onReportProblem: () -> Unit,
     backup: AutoBackup.State,
     onChooseBackupFolder: () -> Unit,
@@ -77,6 +91,51 @@ fun SettingsScreen(
                             shape = SegmentedButtonDefaults.itemShape(i, modes.size),
                             icon = {},
                         ) { Text(mode.name.lowercase().replaceFirstChar(Char::uppercase)) }
+                    }
+                }
+            }
+            Divider()
+            // Colour scheme: a swatch of each hero gradient; changes apply at once.
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("🖌️", style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.width(16.dp))
+                    Text("Colours", fontWeight = FontWeight.Medium)
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AppSettings.Palette.entries.forEach { p ->
+                        val (a, b) = paletteSwatch(p)
+                        val chosen = settings.palette == p
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onPaletteChange(p) }
+                                .semantics(mergeDescendants = true) { selected = chosen }
+                                .padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .background(Brush.linearGradient(listOf(a, b)), CircleShape)
+                                    .then(
+                                        if (chosen) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                        else Modifier,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (chosen) Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                p.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (chosen) FontWeight.SemiBold else null,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
             }

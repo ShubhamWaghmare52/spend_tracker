@@ -63,6 +63,14 @@ class SpendWidget : AppWidgetProvider() {
                 setTextViewText(R.id.widget_amount, content.amount)
                 setTextViewText(R.id.widget_detail, content.detail)
                 setOnClickPendingIntent(android.R.id.background, open)
+                setInt(
+                    android.R.id.background, "setBackgroundResource",
+                    when (AppSettings.current(context).palette) {
+                        AppSettings.Palette.INK -> R.drawable.widget_bg
+                        AppSettings.Palette.TEAL -> R.drawable.widget_bg_teal
+                        AppSettings.Palette.CHARCOAL -> R.drawable.widget_bg_charcoal
+                    },
+                )
             }
         }
 

@@ -1,5 +1,10 @@
 package com.shubham.spendtracker.ui
 
+import androidx.compose.material3.ColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.shubham.spendtracker.data.AppSettings
+
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -19,49 +24,149 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-// Ink and mint: an indigo brand, so green only ever means money in and coral only means trouble.
-private val Light = lightColorScheme(
-    primary = Color(0xFF3D47A0),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFDDE0FF),
-    onPrimaryContainer = Color(0xFF0E1452),
-    secondaryContainer = Color(0xFFE7E8F4),
-    // A touch deeper than the white cards so card edges read clearly in light mode.
-    background = Color(0xFFEFF0F5),
-    surface = Color(0xFFEFF0F5),
-    surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF3F4F8),
-    surfaceContainerHigh = Color(0xFFECEDF3),
-    surfaceContainerHighest = Color(0xFFE3E5EE),
-    surfaceVariant = Color(0xFFDEE0EB),
-    outlineVariant = Color(0xFFD5D8E4),
-    error = Color(0xFFB3261E),
+/** One colour scheme: Material colours for each mode, and the hero / lock screen gradient. */
+private class Brand(val light: ColorScheme, val dark: ColorScheme, val gradientStart: Color, val gradientEnd: Color)
+
+// Ink and mint (default): an indigo brand, so green only ever means money in and coral only means trouble.
+private val Ink = Brand(
+    light = lightColorScheme(
+        primary = Color(0xFF3D47A0),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFDDE0FF),
+        onPrimaryContainer = Color(0xFF0E1452),
+        secondaryContainer = Color(0xFFE7E8F4),
+        // A touch deeper than the white cards so card edges read clearly in light mode.
+        background = Color(0xFFEFF0F5),
+        surface = Color(0xFFEFF0F5),
+        surfaceContainer = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF3F4F8),
+        surfaceContainerHigh = Color(0xFFECEDF3),
+        surfaceContainerHighest = Color(0xFFE3E5EE),
+        surfaceVariant = Color(0xFFDEE0EB),
+        outlineVariant = Color(0xFFD5D8E4),
+        error = Color(0xFFB3261E),
+    ),
+    dark = darkColorScheme(
+        primary = Color(0xFFB4BCF5),
+        onPrimary = Color(0xFF1A2060),
+        primaryContainer = Color(0xFF2E3570),
+        onPrimaryContainer = Color(0xFFDDE0FF),
+        secondaryContainer = Color(0xFF262838),
+        background = Color(0xFF111218),
+        surface = Color(0xFF111218),
+        surfaceContainer = Color(0xFF1B1D26),
+        surfaceContainerLow = Color(0xFF16171F),
+        surfaceContainerHigh = Color(0xFF22252F),
+        surfaceContainerHighest = Color(0xFF2A2D3A),
+        surfaceVariant = Color(0xFF2A2D3A),
+        outlineVariant = Color(0xFF343849),
+        error = Color(0xFFFF8A80),
+    ),
+    gradientStart = Color(0xFF3D4485),
+    gradientEnd = Color(0xFF1E2250),
 )
 
-private val Dark = darkColorScheme(
-    primary = Color(0xFFB4BCF5),
-    onPrimary = Color(0xFF1A2060),
-    primaryContainer = Color(0xFF2E3570),
-    onPrimaryContainer = Color(0xFFDDE0FF),
-    secondaryContainer = Color(0xFF262838),
-    background = Color(0xFF111218),
-    surface = Color(0xFF111218),
-    surfaceContainer = Color(0xFF1B1D26),
-    surfaceContainerLow = Color(0xFF16171F),
-    surfaceContainerHigh = Color(0xFF22252F),
-    surfaceContainerHighest = Color(0xFF2A2D3A),
-    surfaceVariant = Color(0xFF2A2D3A),
-    outlineVariant = Color(0xFF343849),
-    error = Color(0xFFFF8A80),
+// Teal: the original green.
+private val Teal = Brand(
+    light = lightColorScheme(
+        primary = Color(0xFF1F6F5C),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFCDEBE1),
+        onPrimaryContainer = Color(0xFF00201A),
+        secondaryContainer = Color(0xFFE6EEEA),
+        background = Color(0xFFEEF1EE),
+        surface = Color(0xFFEEF1EE),
+        surfaceContainer = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF2F4F2),
+        surfaceContainerHigh = Color(0xFFECEFEC),
+        surfaceContainerHighest = Color(0xFFE4E8E5),
+        surfaceVariant = Color(0xFFDDE5E0),
+        outlineVariant = Color(0xFFD5DDD8),
+        error = Color(0xFFB3261E),
+    ),
+    dark = darkColorScheme(
+        primary = Color(0xFF8DD5BF),
+        onPrimary = Color(0xFF00382D),
+        primaryContainer = Color(0xFF0F5144),
+        onPrimaryContainer = Color(0xFFCDEBE1),
+        secondaryContainer = Color(0xFF26302D),
+        background = Color(0xFF111413),
+        surface = Color(0xFF111413),
+        surfaceContainer = Color(0xFF1B1F1D),
+        surfaceContainerLow = Color(0xFF161A18),
+        surfaceContainerHigh = Color(0xFF232825),
+        surfaceContainerHighest = Color(0xFF2B312E),
+        surfaceVariant = Color(0xFF2B312E),
+        outlineVariant = Color(0xFF353C38),
+        error = Color(0xFFFF8A80),
+    ),
+    gradientStart = Color(0xFF2A8A72),
+    gradientEnd = Color(0xFF0E4A3C),
 )
+
+// Warm charcoal: quiet warm neutrals with an amber accent.
+private val Charcoal = Brand(
+    light = lightColorScheme(
+        primary = Color(0xFF8A5A12),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFF6E3C4),
+        onPrimaryContainer = Color(0xFF2E1C02),
+        secondaryContainer = Color(0xFFEFE8DE),
+        background = Color(0xFFF3F0EB),
+        surface = Color(0xFFF3F0EB),
+        surfaceContainer = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF6F3EF),
+        surfaceContainerHigh = Color(0xFFEEEAE4),
+        surfaceContainerHighest = Color(0xFFE6E1D9),
+        surfaceVariant = Color(0xFFE2DCD2),
+        outlineVariant = Color(0xFFD9D2C7),
+        error = Color(0xFFB3261E),
+    ),
+    dark = darkColorScheme(
+        primary = Color(0xFFE8B45A),
+        onPrimary = Color(0xFF3A2600),
+        primaryContainer = Color(0xFF4A3518),
+        onPrimaryContainer = Color(0xFFF6E3C4),
+        secondaryContainer = Color(0xFF2E2924),
+        background = Color(0xFF141210),
+        surface = Color(0xFF141210),
+        surfaceContainer = Color(0xFF1E1B18),
+        surfaceContainerLow = Color(0xFF191714),
+        surfaceContainerHigh = Color(0xFF26221E),
+        surfaceContainerHighest = Color(0xFF2F2A25),
+        surfaceVariant = Color(0xFF2F2A25),
+        outlineVariant = Color(0xFF3B352E),
+        error = Color(0xFFF08A6C),
+    ),
+    gradientStart = Color(0xFF3A332C),
+    gradientEnd = Color(0xFF1F1B17),
+)
+
+private fun brandOf(palette: AppSettings.Palette) = when (palette) {
+    AppSettings.Palette.INK -> Ink
+    AppSettings.Palette.TEAL -> Teal
+    AppSettings.Palette.CHARCOAL -> Charcoal
+}
+
+private val LocalBrand = staticCompositionLocalOf { Ink }
+
+/** The hero card's gradient in a scheme, for the colour picker's swatches. */
+fun paletteSwatch(palette: AppSettings.Palette): Pair<Color, Color> = brandOf(palette).let { it.gradientStart to it.gradientEnd }
 
 @Composable
-fun SpendTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (dark) Dark else Light,
-        typography = TabularTypography,
-        content = content,
-    )
+fun SpendTheme(
+    dark: Boolean = isSystemInDarkTheme(),
+    palette: AppSettings.Palette = AppSettings.Palette.INK,
+    content: @Composable () -> Unit,
+) {
+    val brand = brandOf(palette)
+    CompositionLocalProvider(LocalBrand provides brand) {
+        MaterialTheme(
+            colorScheme = if (dark) brand.dark else brand.light,
+            typography = TabularTypography,
+            content = content,
+        )
+    }
 }
 
 // Fixed-width digits everywhere: amounts line up in lists and counting animations don't jitter.
@@ -76,9 +181,11 @@ private val TabularTypography = Typography().let { t ->
     )
 }
 
-/** Brand gradient shared by the hero card, launcher icon, splash and widget. */
-val BrandGradientStart = Color(0xFF3D4485)
-val BrandGradientEnd = Color(0xFF1E2250)
+/** The chosen scheme's gradient, for the hero card, lock screen and Month in review. */
+val BrandGradientStart: Color
+    @Composable @ReadOnlyComposable get() = LocalBrand.current.gradientStart
+val BrandGradientEnd: Color
+    @Composable @ReadOnlyComposable get() = LocalBrand.current.gradientEnd
 
 /** The hero card near and over the spending limit: deep amber and deep red, dark enough for white text. */
 val NearGradientStart = Color(0xFF8A5A12)

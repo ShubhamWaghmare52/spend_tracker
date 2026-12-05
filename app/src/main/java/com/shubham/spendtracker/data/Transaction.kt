@@ -48,6 +48,31 @@ data class Split(
     val settledAt: Long? = null,
 )
 
+/** A debit the bank said is coming (autopay, mandate, EMI), from its notice SMS. See UpcomingParser. */
+@Entity(tableName = "upcoming_debits", indices = [Index("dueAt")])
+data class UpcomingDebit(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val amountPaise: Long,
+    val payee: String?,
+    /** Start of the day the money is due to leave. */
+    val dueAt: Long,
+    val accountLast4: String?,
+    val sourceApp: String,
+    val noticeAt: Long,
+    val rawText: String,
+)
+
+/**
+ * The name a UPI app showed for a UPI ID ("meera@okaxis" → "Meera S"), learned when its notification
+ * and the bank's SMS for one payment were merged. Payments the bank names only by UPI ID show this name.
+ */
+@Entity(tableName = "payee_names")
+data class PayeeName(
+    /** The UPI ID, lowercased. */
+    @PrimaryKey val vpa: String,
+    val name: String,
+)
+
 object Tags {
     fun parse(raw: String?): List<String> =
         raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }

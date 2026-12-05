@@ -269,6 +269,7 @@ class MainActivity : FragmentActivity() {
                 }
                 val setCategory: (Transaction, String) -> Unit = { t, c -> app.appScope.launch { app.repository.setCategory(t, c) } }
                 val splits by app.repository.splits.collectAsStateWithLifecycle(emptyList())
+                val upcoming by app.repository.upcoming.collectAsStateWithLifecycle(emptyList())
                 val actions = remember {
                     TxnActions(
                         setCategory = setCategory,
@@ -437,6 +438,7 @@ class MainActivity : FragmentActivity() {
                                 dismissedGaps = dismissedGaps.orEmpty(),
                                 onDismissGap = { DismissedGaps.dismiss(context, it) },
                                 splits = splits,
+                                upcoming = upcoming,
                                 actions = actions,
                                 onOpenSplits = { page = Page.SPLITS },
                                 modifier = m,
@@ -533,7 +535,7 @@ class MainActivity : FragmentActivity() {
         private const val SMS_PROMPT_SKIPPED_MS = 500L
 
         // Bump when the SMS parser improves so existing imports are re-parsed once.
-        private const val PARSER_VERSION = 15
+        private const val PARSER_VERSION = 16
 
         fun hasSms(context: Context) =
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
@@ -567,6 +569,8 @@ class MainActivity : FragmentActivity() {
             app.appScope.launch {
                 val found = try {
                     if (done > 0) {
+                        // Before the re-scan, so payments it records again get the names too (16).
+                        app.repository.learnPayeeNamesFromHistory()
                         app.repository.clearSmsImports(InboxBackfill.windowStart())
                         app.repository.reparseNotifications()
                     }

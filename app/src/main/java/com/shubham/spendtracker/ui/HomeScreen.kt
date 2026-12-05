@@ -62,6 +62,9 @@ import androidx.compose.ui.unit.dp
 import com.shubham.spendtracker.data.DailyLimit
 import com.shubham.spendtracker.insights.AccountBalance
 import com.shubham.spendtracker.insights.Balances
+import com.shubham.spendtracker.insights.Upcoming
+import com.shubham.spendtracker.insights.UpcomingPayment
+import com.shubham.spendtracker.data.UpcomingDebit
 import com.shubham.spendtracker.insights.MonthFlow
 import com.shubham.spendtracker.insights.RecurringDetector
 import com.shubham.spendtracker.insights.Savings
@@ -155,6 +158,7 @@ fun HomeScreen(
     dismissedGaps: Set<String>,
     onDismissGap: (String) -> Unit,
     splits: List<Split>,
+    upcoming: List<UpcomingDebit>,
     actions: TxnActions,
     onOpenSplits: () -> Unit,
     modifier: Modifier = Modifier,
@@ -260,6 +264,12 @@ fun HomeScreen(
             Entrance(2, playIntro) {
                 BalancesCard(balances, lowBalance, onEditAlert = { editingLowBalance = true })
             }
+        }
+
+        // Autopays, mandates and EMIs the bank said are coming, with a warning when the balance won't cover them
+        val coming = remember(upcoming, txns, balances) { Upcoming.pending(upcoming, txns, balances, System.currentTimeMillis()) }
+        if (coming.isNotEmpty()) {
+            Entrance(2, playIntro) { UpcomingCard(coming, showBalances) }
         }
 
         // Balances that don't add up: money that moved without an SMS or notification (last 30 days)
@@ -851,6 +861,51 @@ private fun SetupCard(smsGranted: Boolean, smsBlocked: Boolean, notifEnabled: Bo
                 }) { Text("Open App info") }
             }
         }
+    }
+}
+
+@Composable
+private fun UpcomingCard(coming: List<UpcomingPayment>, showBalances: Boolean) {
+    SectionCard("Coming up", subtitle = "Autopays and EMIs your bank has announced") {
+        coming.forEach { c ->
+            val n = c.notice
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(n.payee ?: "Automatic debit", fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(dueLabel(n.dueAt), c.bank).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(formatRupees(n.amountPaise), fontWeight = FontWeight.SemiBold)
+                }
+                val short = c.shortfallPaise
+                if (showBalances && short != null && c.balance != null) {
+                    Text(
+                        "${c.balance.bank}${c.balance.last4?.let { " ••$it" } ?: ""} has " +
+                            "${if (c.balance.exact) "" else "≈ "}${formatRupeesShort(c.balance.balancePaise)}. " +
+                            "Add ${formatRupeesShort(short)} to cover it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** "Due today", "Due tomorrow", "Due Mon, 8 Dec", or "Was due yesterday, not seen yet". */
+private fun dueLabel(dueAt: Long): String {
+    val zone = java.time.ZoneId.systemDefault()
+    val due = java.time.Instant.ofEpochMilli(dueAt).atZone(zone).toLocalDate()
+    val today = java.time.LocalDate.now(zone)
+    return when {
+        due == today -> "Due today"
+        due == today.plusDays(1) -> "Due tomorrow"
+        due.isBefore(today) -> "Was due ${if (due == today.minusDays(1)) "yesterday" else formatDay(dueAt)}, not seen yet"
+        else -> "Due ${formatDay(dueAt)}"
     }
 }
 

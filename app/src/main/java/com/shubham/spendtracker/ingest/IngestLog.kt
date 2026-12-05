@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.parser.ParsedTxn
+import com.shubham.spendtracker.parser.ParsedUpcoming
 import java.io.File
 import java.io.PrintWriter
 import java.text.SimpleDateFormat
@@ -75,6 +76,13 @@ object IngestLog {
         val rupees = "₹%d.%02d".format(parsed.amountPaise / 100, parsed.amountPaise % 100)
         val outcome = if (saved != null) "saved #${saved.id}" else "duplicate (merged)"
         return "$outcome $rupees ${parsed.type} merchant=${parsed.merchant ?: "?"} ref=${parsed.upiRef ?: "-"}"
+    }
+
+    /** One line describing a notice of a coming debit. */
+    fun describe(notice: ParsedUpcoming, stored: Boolean): String {
+        val rupees = "₹%d.%02d".format(notice.amountPaise / 100, notice.amountPaise % 100)
+        val due = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(notice.dueAt))
+        return "${if (stored) "upcoming" else "upcoming (already known)"} $rupees due $due merchant=${notice.payee ?: "?"}"
     }
 
     fun recent(context: Context, lines: Int): List<String> =

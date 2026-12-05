@@ -95,9 +95,38 @@ interface TransactionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveMerchantCategory(mc: MerchantCategory)
+
+    @Query("SELECT * FROM upcoming_debits ORDER BY dueAt")
+    fun observeUpcoming(): Flow<List<UpcomingDebit>>
+
+    @Query("SELECT * FROM upcoming_debits WHERE amountPaise = :amountPaise AND dueAt = :dueAt AND sourceApp = :sourceApp")
+    suspend fun sameUpcoming(amountPaise: Long, dueAt: Long, sourceApp: String): List<UpcomingDebit>
+
+    @Insert
+    suspend fun insertUpcoming(u: UpcomingDebit): Long
+
+    @Query("DELETE FROM upcoming_debits WHERE dueAt < :before")
+    suspend fun deleteUpcomingBefore(before: Long)
+
+    @Query("SELECT name FROM payee_names WHERE vpa = :vpa")
+    suspend fun payeeName(vpa: String): String?
+
+    @Query("SELECT * FROM payee_names")
+    suspend fun payeeNames(): List<PayeeName>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun savePayeeName(p: PayeeName)
+
+    /** Gives every payment to [vpa] that's still named by the UPI ID its UPI app's name. */
+    @Query("UPDATE transactions SET merchant = :name WHERE LOWER(merchant) = :vpa")
+    suspend fun renamePayee(vpa: String, name: String)
 }
 
-@Database(entities = [Transaction::class, MerchantCategory::class, Split::class], version = 2, exportSchema = true)
+@Database(
+    entities = [Transaction::class, MerchantCategory::class, Split::class, UpcomingDebit::class, PayeeName::class],
+    version = 3,
+    exportSchema = true,
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transactions(): TransactionDao
 
@@ -112,13 +141,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v3: upcoming debits from bank notices, and payee names learned from UPI apps. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `upcoming_debits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`amountPaise` INTEGER NOT NULL, `payee` TEXT, `dueAt` INTEGER NOT NULL, `accountLast4` TEXT, " +
+                        "`sourceApp` TEXT NOT NULL, `noticeAt` INTEGER NOT NULL, `rawText` TEXT NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_upcoming_debits_dueAt` ON `upcoming_debits` (`dueAt`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `payee_names` (`vpa` TEXT NOT NULL, `name` TEXT NOT NULL, PRIMARY KEY(`vpa`))")
+            }
+        }
+
         const val SPLITS_TABLE = "CREATE TABLE IF NOT EXISTS `splits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
             "`txnId` INTEGER NOT NULL, `person` TEXT NOT NULL, `sharePaise` INTEGER NOT NULL, `settledAt` INTEGER)"
         const val SPLITS_INDEX = "CREATE INDEX IF NOT EXISTS `index_splits_txnId` ON `splits` (`txnId`)"
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "spend.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

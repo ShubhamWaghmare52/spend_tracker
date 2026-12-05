@@ -3,6 +3,7 @@ package com.shubham.spendtracker.ingest
 import android.content.Context
 import android.provider.Telephony
 import com.shubham.spendtracker.parser.SmsParser
+import com.shubham.spendtracker.parser.UpcomingParser
 import com.shubham.spendtracker.spendApp
 
 /** Imports past bank alerts already sitting in the SMS inbox. Safe to re-run: duplicates are merged. */
@@ -18,6 +19,7 @@ object InboxBackfill {
         var imported = 0
         var scanned = 0
         var added = 0
+        var notices = 0
         context.contentResolver.query(
             Telephony.Sms.Inbox.CONTENT_URI,
             arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
@@ -27,14 +29,18 @@ object InboxBackfill {
         )?.use { c ->
             while (c.moveToNext()) {
                 scanned++
-                val parsed = SmsParser.parse(c.getString(0).orEmpty(), c.getString(1).orEmpty(), c.getLong(2))
-                if (parsed != null) {
+                val sender = c.getString(0).orEmpty()
+                val body = c.getString(1).orEmpty()
+                val parsed = SmsParser.parse(sender, body, c.getLong(2))
+                if (parsed == null) {
+                    UpcomingParser.parse(sender, body, c.getLong(2))?.let { if (repo.saveUpcoming(it)) notices++ }
+                } else {
                     if (repo.ingest(parsed, settleSplits = false) != null) added++
                     imported++
                 }
             }
         }
-        IngestLog.log(context, "Inbox backfill: scanned $scanned SMS, $imported payments, $added new")
+        IngestLog.log(context, "Inbox backfill: scanned $scanned SMS, $imported payments, $added new, $notices upcoming debits")
         return imported
     }
 }

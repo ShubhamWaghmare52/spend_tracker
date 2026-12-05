@@ -4,6 +4,8 @@ import com.shubham.spendtracker.parser.Categorizer
 import com.shubham.spendtracker.parser.Deduper
 import com.shubham.spendtracker.parser.NotificationParser
 import com.shubham.spendtracker.parser.ParsedTxn
+import com.shubham.spendtracker.parser.ParsedUpcoming
+import com.shubham.spendtracker.parser.SmsParser
 import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
 import kotlinx.coroutines.flow.Flow
@@ -16,6 +18,25 @@ class TransactionRepository(private val dao: TransactionDao) {
 
     val transactions: Flow<List<Transaction>> = dao.observeAll()
     val splits: Flow<List<Split>> = dao.observeSplits()
+    val upcoming: Flow<List<UpcomingDebit>> = dao.observeUpcoming()
+
+    /**
+     * Stores a bank's notice of a coming debit, unless the same notice is already stored. Returns whether
+     * it was new. Notices for debits due more than [UPCOMING_KEEP_MS] ago are dropped.
+     */
+    suspend fun saveUpcoming(p: ParsedUpcoming): Boolean = ingestLock.withLock {
+        val keepFrom = System.currentTimeMillis() - UPCOMING_KEEP_MS
+        dao.deleteUpcomingBefore(keepFrom)
+        if (p.dueAt < keepFrom) return@withLock false
+        if (dao.sameUpcoming(p.amountPaise, p.dueAt, p.sourceApp).isNotEmpty()) return@withLock false
+        dao.insertUpcoming(
+            UpcomingDebit(
+                amountPaise = p.amountPaise, payee = p.payee, dueAt = p.dueAt, accountLast4 = p.accountLast4,
+                sourceApp = p.sourceApp, noticeAt = p.noticeAt, rawText = p.rawText,
+            ),
+        )
+        true
+    }
 
     /**
      * Stores a parsed payment. Returns the new row, or null when it was merged into an existing one.
@@ -33,6 +54,7 @@ class TransactionRepository(private val dao: TransactionDao) {
         val inserted = if (dup != null) {
             val merged = Deduper.merge(dup, parsed)
             if (merged != dup) dao.update(merged)
+            Deduper.learnedName(dup, parsed)?.let { (vpa, name) -> learnPayee(vpa, name) }
             null
         } else {
             insertNew(parsed)
@@ -91,19 +113,23 @@ class TransactionRepository(private val dao: TransactionDao) {
     private suspend fun ownPayees(): List<String> = Categorizer.ownPayees(dao.inCategory(Categorizer.SELF))
 
     private suspend fun insertNew(parsed: ParsedTxn): Transaction {
-        val remembered = Categorizer.merchantKey(parsed.merchant)?.let { dao.merchantCategory(it) }
+        // A UPI ID a UPI app has named before shows that name; a category picked under either is kept.
+        val known = parsed.merchant?.takeIf { '@' in it }?.let { dao.payeeName(it.trim().lowercase()) }
+        val merchant = known ?: parsed.merchant
+        val remembered = Categorizer.merchantKey(merchant)?.let { dao.merchantCategory(it) }
+            ?: Categorizer.merchantKey(parsed.merchant)?.let { dao.merchantCategory(it) }
         val row =
             Transaction(
                 amountPaise = parsed.amountPaise,
                 type = parsed.type,
-                merchant = parsed.merchant,
+                merchant = merchant,
                 accountLast4 = parsed.accountLast4,
                 source = parsed.source,
                 sourceApp = parsed.sourceApp,
                 timestamp = parsed.timestamp,
                 upiRef = parsed.upiRef,
                 category = remembered
-                    ?: Categorizer.categorize(parsed.type, parsed.merchant, parsed.rawText, ownPayees()),
+                    ?: Categorizer.categorize(parsed.type, merchant, parsed.rawText, ownPayees()),
                 rawText = parsed.rawText,
             )
         return row.copy(id = dao.insert(row))
@@ -208,6 +234,32 @@ class TransactionRepository(private val dao: TransactionDao) {
         count
     }
 
+    /** Remembers [name] for the UPI ID [vpa] and shows it on past payments still named by the ID. */
+    private suspend fun learnPayee(vpa: String, name: String) {
+        if (dao.payeeName(vpa) != name) dao.savePayeeName(PayeeName(vpa, name))
+        dao.renamePayee(vpa, name)
+    }
+
+    /**
+     * Learns payee names from payments already merged with a UPI app's notification, which the SMS names
+     * by UPI ID, and names every other payment to those IDs. For history recorded before names were learned.
+     * Returns how many names are known.
+     */
+    suspend fun learnPayeeNamesFromHistory(): Int = ingestLock.withLock {
+        for (row in dao.all()) {
+            if (" + " !in row.sourceApp || row.merchant == null || '@' in row.merchant) continue
+            // The merged row keeps the bank's SMS text; read the UPI ID back from it.
+            val vpa = row.sourceApp.split(" + ").firstNotNullOfOrNull { sender ->
+                SmsParser.parse(sender, row.rawText, row.timestamp)
+                    ?.takeIf { it.type == row.type && it.amountPaise == row.amountPaise }?.merchant
+            }
+            Deduper.payeePair(vpa, row.merchant)?.let { (id, name) -> if (dao.payeeName(id) == null) dao.savePayeeName(PayeeName(id, name)) }
+        }
+        val names = dao.payeeNames()
+        names.forEach { dao.renamePayee(it.vpa, it.name) }
+        names.size
+    }
+
     suspend fun allOnce(): List<Transaction> = dao.all()
 
     suspend fun spentInCategorySince(category: String, from: Long): Long = dao.spentInCategorySince(category, from)
@@ -231,5 +283,10 @@ class TransactionRepository(private val dao: TransactionDao) {
             }
         }
         added
+    }
+
+    companion object {
+        /** How long past its due day a notice is kept (the Overview shows it for a day or two after). */
+        const val UPCOMING_KEEP_MS = 30L * 24 * 60 * 60 * 1000
     }
 }

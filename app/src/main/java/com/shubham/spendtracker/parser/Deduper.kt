@@ -101,6 +101,26 @@ object Deduper {
         return parsed.type == row.type && parsed.amountPaise == row.amountPaise
     }
 
+    /**
+     * The UPI app's name for a UPI ID, when [old] and [new] are one payment that the bank's SMS names by
+     * UPI ID ("meera@okaxis") and a UPI app's notification names by person ("Meera S"). As (UPI ID, name).
+     */
+    fun learnedName(old: Transaction, new: ParsedTxn): Pair<String, String>? {
+        val (vpa, name) = when {
+            old.source == TxnSource.SMS && new.source == TxnSource.NOTIFICATION -> old.merchant to new.merchant
+            old.source == TxnSource.NOTIFICATION && new.source == TxnSource.SMS -> new.merchant to old.merchant
+            else -> return null
+        }
+        return payeePair(vpa, name)
+    }
+
+    /** (UPI ID lowercased, name) when [vpa] is a UPI ID and [name] a usable name for it. */
+    fun payeePair(vpa: String?, name: String?): Pair<String, String>? {
+        val id = vpa?.trim()?.lowercase()?.takeIf { '@' in it } ?: return null
+        val shown = name?.trim()?.takeIf { it.length >= 2 && '@' !in it } ?: return null
+        return id to shown
+    }
+
     /** Fills gaps in [old] with details from [new]; keeps the user's category. */
     fun merge(old: Transaction, new: ParsedTxn): Transaction {
         val betterMerchant = when {

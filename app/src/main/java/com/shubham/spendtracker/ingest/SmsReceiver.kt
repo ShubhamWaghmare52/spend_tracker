@@ -6,6 +6,7 @@ import android.content.Intent
 import android.provider.Telephony
 import com.shubham.spendtracker.data.Notifier
 import com.shubham.spendtracker.parser.SmsParser
+import com.shubham.spendtracker.parser.UpcomingParser
 import com.shubham.spendtracker.spendApp
 import kotlinx.coroutines.launch
 
@@ -25,7 +26,12 @@ class SmsReceiver : BroadcastReceiver() {
                     val body = pieces.joinToString("") { it.messageBody.orEmpty() }
                     val ts = pieces.first().timestampMillis
                     val parsed = SmsParser.parse(sender, body, ts)
-                    if (parsed == null) {
+                    val notice = if (parsed == null) UpcomingParser.parse(sender, body, ts) else null
+                    if (notice != null) {
+                        val stored = app.repository.saveUpcoming(notice)
+                        IngestLog.log(app, "SMS from ${IngestLog.sender(sender)}: ${IngestLog.describe(notice, stored)}")
+                        null
+                    } else if (parsed == null) {
                         IngestLog.log(app, "SMS from ${IngestLog.sender(sender)}: not a payment (${SmsParser.skipReason(sender, body)})")
                         null
                     } else {

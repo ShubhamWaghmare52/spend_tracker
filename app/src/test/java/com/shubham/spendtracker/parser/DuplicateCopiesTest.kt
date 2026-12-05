@@ -4,6 +4,7 @@ import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.insights.Balances
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,6 +33,19 @@ class DuplicateCopiesTest {
         // Plain SMS rows, and merged ones the parser now skips, are still re-read.
         assertFalse(Deduper.keepsAppDetails(row(2, sent)))
         assertFalse(Deduper.keepsAppDetails(row(3, sent, text = "Your OTP is 123456 for A/C XXXXXX1234", app = "JX-BOBSMS-S + Google Pay")))
+    }
+
+    @Test fun upiAppNameIsLearnedForTheBanksUpiId() {
+        val sms = row(1, sent).copy(merchant = "Meera@OKAXIS")
+        val gpay = SmsParser.parse("JX-BOBSMS-S", this.sms, sent)!!.copy(source = TxnSource.NOTIFICATION, merchant = "Meera S", sourceApp = "Google Pay")
+        assertEquals("meera@okaxis" to "Meera S", Deduper.learnedName(sms, gpay))
+        // Notification first, SMS second.
+        val gpayRow = row(2, sent, source = TxnSource.NOTIFICATION, app = "Google Pay").copy(merchant = "Meera S")
+        assertEquals("meera@okaxis" to "Meera S", Deduper.learnedName(gpayRow, SmsParser.parse("JX-BOBSMS-S", this.sms, sent)!!.copy(merchant = "meera@okaxis")))
+        // Two SMS, or a bank that already gives a name, teach nothing.
+        assertNull(Deduper.learnedName(sms, SmsParser.parse("JX-BOBSMS-S", this.sms, sent)!!))
+        assertNull(Deduper.payeePair("MEERA S", "Meera S"))
+        assertNull(Deduper.payeePair("meera@okaxis", "x"))
     }
 
     @Test fun sameSmsReadLiveAndFromInboxIsOnePayment() {

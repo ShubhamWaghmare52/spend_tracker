@@ -115,9 +115,9 @@ object Balances {
 
     /**
      * Drops back-to-back gaps that cancel out. The balances either side of them agree with the payments
-     * recorded, so nothing is missing: the reading in the middle was off. BOB reported "AvlBal: Rs371.57"
-     * after a ₹3,300 credit and again 40 seconds later after sending the ₹3,300 on, which read as ₹3,300
-     * missing before the credit and ₹3,300 extra after it.
+     * recorded, so nothing is missing: the reading in the middle was off. BOB reported "AvlBal: Rs812.40"
+     * after a ₹2,000 credit and again 40 seconds later after sending the ₹2,000 on, which read as ₹2,000
+     * missing before the credit and ₹2,000 extra after it.
      */
     private fun withoutCancellingPairs(gaps: List<BalanceGap>): List<BalanceGap> {
         val kept = mutableListOf<BalanceGap>()

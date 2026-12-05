@@ -49,7 +49,7 @@ object SmsParser {
     private val debit = Regex("""\b(debited|deducted|spent|paid|sent|withdrawn|purchase|transferred|dr|debit$AMOUNT_AHEAD)\b""", RegexOption.IGNORE_CASE)
     private val credit = Regex("""\b(credited|received|deposited|refund(?:ed)?|credit alert|cr|credit$AMOUNT_AHEAD)\b""", RegexOption.IGNORE_CASE)
 
-    private val account = Regex(
+    internal val account = Regex(
         """(?:a/?c|acct|account|card|\bcc)\s*(?:no\.?)?\s*(?:ending\s*(?:with|in)?\s*)?[xXnN*.\s]*(\d{3,6})\b""",
         RegexOption.IGNORE_CASE,
     )
@@ -58,6 +58,10 @@ object SmsParser {
 
     // Personal phone numbers send chat SMS, not bank alerts.
     private val phoneSender = Regex("""^\+?\d{10,13}$""")
+
+    /** Whether [sender] can send bank alerts: not a person's number and not a promotional (-P) sender. */
+    internal fun isServiceSender(sender: String) =
+        !phoneSender.matches(sender.trim()) && !promoSender.containsMatchIn(sender.trim())
 
     fun parse(sender: String, body: String, timestamp: Long): ParsedTxn? {
         val text = body.replace(Regex("""\s+"""), " ").trim()

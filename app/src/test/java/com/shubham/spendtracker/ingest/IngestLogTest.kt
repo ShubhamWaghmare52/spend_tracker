@@ -29,6 +29,6 @@ class IngestLogTest {
     }
 
     @Test fun hyphenatedAutoPayIsAStandingDebit() {
-        assertTrue(Deduper.isStandingDebit(TxnType.DEBIT, "Rs 2399 debited via Debit Card XX2207 for Auto-Pay ID Abc123"))
+        assertTrue(Deduper.isStandingDebit(TxnType.DEBIT, "Rs 1999 debited via Debit Card XX2207 for Auto-Pay ID Abc123"))
     }
 }

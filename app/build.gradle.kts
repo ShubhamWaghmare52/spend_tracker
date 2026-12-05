@@ -24,8 +24,8 @@ android {
         applicationId = "com.shubham.spendtracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.7"
+        versionCode = 17
+        versionName = "1.8"
     }
 
     signingConfigs {
@@ -56,6 +56,12 @@ android {
     buildFeatures {
         compose = true
     }
+    // The migration test (Robolectric) reads Room's exported schemas as assets; Robolectric only sees
+    // the app's own assets, so they go into debug builds. Release builds don't carry them.
+    sourceSets["debug"].assets.srcDirs(files("$projectDir/schemas"))
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 // Room writes its expected schema here; migrations are checked against it.
@@ -85,4 +91,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.room:room-testing:2.6.1")
+    testImplementation("androidx.test:core:1.6.1")
 }

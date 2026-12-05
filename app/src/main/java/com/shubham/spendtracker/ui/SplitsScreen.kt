@@ -1,5 +1,17 @@
 package com.shubham.spendtracker.ui
 
+import android.content.Intent
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import com.shubham.spendtracker.data.Reminder
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,7 +42,22 @@ import com.shubham.spendtracker.parser.Categorizer
 
 /** Money friends owe the user, grouped by person, with recently settled shares below. */
 @Composable
-fun SplitsScreen(txns: List<Transaction>, splits: List<Split>, actions: TxnActions, modifier: Modifier = Modifier) {
+fun SplitsScreen(
+    txns: List<Transaction>,
+    splits: List<Split>,
+    actions: TxnActions,
+    upiId: String,
+    onSetUpiId: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var editingUpi by remember { mutableStateOf(false) }
+    fun remind(shares: List<Split>) {
+        val owed = shares.map { sp -> byIdOf(txns)[sp.txnId].let { t -> Reminder.Owed(t?.merchant, t?.timestamp ?: 0L, sp.sharePaise) } }
+        val text = Reminder.text(shares.first().person, owed, upiId)
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        context.startActivity(Intent.createChooser(send, "Remind ${shares.first().person}"))
+    }
     val byId = txns.associateBy { it.id }
     val owed = splits.filter { it.settledAt == null }
         .groupBy { it.person.lowercase() }.values
@@ -48,7 +75,10 @@ fun SplitsScreen(txns: List<Transaction>, splits: List<Split>, actions: TxnActio
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(12.dp))
+                TextButton(onClick = { editingUpi = true }, contentPadding = PaddingValues(0.dp)) {
+                    Text(if (Reminder.isUpiId(upiId)) "Reminders ask friends to pay $upiId · change" else "Add your UPI ID so reminders carry a pay link")
+                }
+                Spacer(Modifier.height(4.dp))
             }
         }
         if (owed.isEmpty() && settled.isEmpty()) {
@@ -65,7 +95,7 @@ fun SplitsScreen(txns: List<Transaction>, splits: List<Split>, actions: TxnActio
             }
         }
         items(owed, key = { "p" + it.first().person.lowercase() }) { shares ->
-            PersonCard(shares, byId, actions)
+            PersonCard(shares, byId, actions, onRemind = { remind(shares) })
         }
         if (settled.isNotEmpty()) {
             item(key = "settledTitle") {
@@ -95,10 +125,11 @@ fun SplitsScreen(txns: List<Transaction>, splits: List<Split>, actions: TxnActio
             }
         }
     }
+    if (editingUpi) UpiIdDialog(upiId, onDismiss = { editingUpi = false }, onSave = { onSetUpiId(it); editingUpi = false })
 }
 
 @Composable
-private fun PersonCard(shares: List<Split>, byId: Map<Long, Transaction>, actions: TxnActions) {
+private fun PersonCard(shares: List<Split>, byId: Map<Long, Transaction>, actions: TxnActions, onRemind: () -> Unit) {
     val person = shares.first().person
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -119,6 +150,9 @@ private fun PersonCard(shares: List<Split>, byId: Map<Long, Transaction>, action
                 }
                 Text(formatRupees(shares.sumOf { it.sharePaise }), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
             }
+            Row(Modifier.padding(horizontal = 8.dp)) {
+                OutlinedButton(onClick = onRemind, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)) { Text("Remind ${person.substringBefore(' ')}") }
+            }
             shares.forEach { sp ->
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 val t = byId[sp.txnId]
@@ -136,4 +170,33 @@ private fun PersonCard(shares: List<Split>, byId: Map<Long, Transaction>, action
             }
         }
     }
+}
+
+private fun byIdOf(txns: List<Transaction>) = txns.associateBy { it.id }
+
+@Composable
+private fun UpiIdDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(current) }
+    val valid = text.isBlank() || Reminder.isUpiId(text)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Your UPI ID") },
+        text = {
+            Column {
+                Text("Added to reminders with a link that opens the friend's UPI app with the amount filled in.", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.trim() },
+                    singleLine = true,
+                    label = { Text("e.g. name@okaxis") },
+                    isError = !valid,
+                    supportingText = if (!valid) ({ Text("That doesn't look like a UPI ID") }) else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(text) }, enabled = valid) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

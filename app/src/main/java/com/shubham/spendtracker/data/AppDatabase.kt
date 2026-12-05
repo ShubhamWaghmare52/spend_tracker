@@ -53,6 +53,9 @@ interface TransactionDao {
     @Query("SELECT * FROM splits ORDER BY id")
     fun observeSplits(): Flow<List<Split>>
 
+    @Query("SELECT * FROM splits")
+    suspend fun allSplits(): List<Split>
+
     @Query("SELECT * FROM splits WHERE txnId = :txnId")
     suspend fun splitsFor(txnId: Long): List<Split>
 
@@ -74,9 +77,6 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions ORDER BY timestamp")
     suspend fun all(): List<Transaction>
-
-    @Query("SELECT COUNT(*) FROM transactions WHERE timestamp = :timestamp AND amountPaise = :amountPaise AND type = :type")
-    suspend fun countSame(timestamp: Long, amountPaise: Long, type: String): Int
 
     @Query("SELECT COALESCE(SUM(amountPaise), 0) FROM transactions WHERE type = 'DEBIT' AND category = :category AND timestamp >= :from")
     suspend fun spentInCategorySince(category: String, from: Long): Long

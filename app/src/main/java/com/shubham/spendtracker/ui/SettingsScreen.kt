@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.shubham.spendtracker.data.AppSettings
+import com.shubham.spendtracker.data.AutoBackup
 
 @Composable
 fun SettingsScreen(
@@ -37,6 +38,10 @@ fun SettingsScreen(
     onToggleUnusualAlerts: (Boolean) -> Unit,
     onThemeChange: (AppSettings.ThemeMode) -> Unit,
     onReportProblem: () -> Unit,
+    backup: AutoBackup.State,
+    onChooseBackupFolder: () -> Unit,
+    onBackUpNow: () -> Unit,
+    onTurnOffBackup: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -93,6 +98,27 @@ fun SettingsScreen(
                 "Notify me about payments that look out of character: much bigger than usual, a large first payment to someone new, or late at night.",
                 settings.unusualAlerts, onToggleUnusualAlerts,
             )
+        }
+        Spacer(Modifier.height(16.dp))
+        SettingsGroup("Backup") {
+            if (!backup.on) {
+                ActionRow(
+                    "💾", "Automatic backup",
+                    "Off. Saves your payments and splits as a CSV every week into a folder you choose, such as one Google Drive syncs. The last ${AutoBackup.KEEP} are kept.",
+                    onChooseBackupFolder,
+                )
+            } else {
+                val last = when {
+                    backup.lastAt == 0L -> "Not backed up yet"
+                    backup.lastOk -> "Last backup ${formatDay(backup.lastAt)}, ${formatTime(backup.lastAt)}"
+                    else -> "The last backup failed on ${formatDay(backup.lastAt)}. Choose the folder again if it was moved or deleted."
+                }
+                ActionRow("💾", "Back up now", "Weekly into ${backup.folderName ?: "your folder"}. $last", onBackUpNow)
+                Divider()
+                ActionRow("📁", "Change folder", "Backups go to the folder you choose next", onChooseBackupFolder)
+                Divider()
+                ActionRow("⏹️", "Turn off automatic backup", "Backups already saved stay in the folder", onTurnOffBackup)
+            }
         }
         Spacer(Modifier.height(16.dp))
         SettingsGroup("Help") {

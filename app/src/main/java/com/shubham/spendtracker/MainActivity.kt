@@ -35,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import com.shubham.spendtracker.data.Budgets
 import com.shubham.spendtracker.data.CsvBackup
+import com.shubham.spendtracker.data.AutoBackup
 import com.shubham.spendtracker.ui.BudgetsScreen
 import com.shubham.spendtracker.ui.SortScreen
 import java.time.LocalDate
@@ -240,7 +241,6 @@ class MainActivity : FragmentActivity() {
 
                 val dailyLimit by DailyLimit.limit(context).collectAsStateWithLifecycle()
                 val lowBalance by LowBalance.threshold(context).collectAsStateWithLifecycle()
-                val dismissedGaps by DismissedGaps.keys(context).collectAsStateWithLifecycle()
                 var addingPayment by remember { mutableStateOf(false) }
                 val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
                     alertsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
@@ -264,12 +264,17 @@ class MainActivity : FragmentActivity() {
                 val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
                     if (uri != null) app.appScope.launch { exportBackup(uri) }
                 }
+                val backupState by AutoBackup.state(context).collectAsStateWithLifecycle()
+                val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+                    if (uri != null) runCatching { AutoBackup.enable(context, uri) }
+                        .onFailure { Toast.makeText(context, "Couldn't use that folder", Toast.LENGTH_LONG).show() }
+                }
                 val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) app.appScope.launch { importBackup(uri) }
                 }
                 val setCategory: (Transaction, String) -> Unit = { t, c -> app.appScope.launch { app.repository.setCategory(t, c) } }
                 val splits by app.repository.splits.collectAsStateWithLifecycle(emptyList())
-                val upcoming by app.repository.upcoming.collectAsStateWithLifecycle(emptyList())
+                val overview by androidx.lifecycle.viewmodel.compose.viewModel<com.shubham.spendtracker.ui.OverviewViewModel>().insights.collectAsStateWithLifecycle()
                 val actions = remember {
                     TxnActions(
                         setCategory = setCategory,
@@ -279,6 +284,7 @@ class MainActivity : FragmentActivity() {
                         removeSplits = { t -> app.appScope.launch { app.repository.removeSplits(t) } },
                         setSettled = { sp, on -> app.appScope.launch { app.repository.setSettled(sp, on) } },
                         addPayment = { p -> app.appScope.launch { app.repository.addManual(p) } },
+                        reportWrongReading = { t -> CrashReporter.sendWrongReading(context, t) },
                     )
                 }
 
@@ -375,7 +381,12 @@ class MainActivity : FragmentActivity() {
                                 },
                                 modifier = m,
                             )
-                            shownPage == Page.SPLITS -> SplitsScreen(txns, splits, actions, m)
+                            shownPage == Page.SPLITS -> SplitsScreen(
+                                txns, splits, actions,
+                                upiId = settings?.upiId.orEmpty(),
+                                onSetUpiId = { id -> AppSettings.update(context) { it.copy(upiId = id) } },
+                                modifier = m,
+                            )
                             shownPage == Page.WRAPPED -> WrappedScreen(txns, onDone = { page = Page.MAIN }, modifier = m)
                             shownPage == Page.SETTINGS -> SettingsScreen(
                                 settings = settings ?: AppSettings.Values(),
@@ -389,6 +400,13 @@ class MainActivity : FragmentActivity() {
                                 },
                                 onThemeChange = { mode -> AppSettings.update(context) { it.copy(theme = mode) } },
                                 onReportProblem = { CrashReporter.send(context, crash = null) },
+                                backup = backupState ?: AutoBackup.State(),
+                                onChooseBackupFolder = { folderLauncher.launch(null) },
+                                onBackUpNow = {
+                                    AutoBackup.backUpSoon(context)
+                                    Toast.makeText(context, "Backing up…", Toast.LENGTH_SHORT).show()
+                                },
+                                onTurnOffBackup = { AutoBackup.disable(context) },
                                 modifier = m,
                             )
                             shownTab == 0 -> HomeScreen(
@@ -435,10 +453,9 @@ class MainActivity : FragmentActivity() {
                                     LowBalance.setThreshold(context, paise)
                                     if (paise > 0) askNotificationPermission()
                                 },
-                                dismissedGaps = dismissedGaps.orEmpty(),
                                 onDismissGap = { DismissedGaps.dismiss(context, it) },
                                 splits = splits,
-                                upcoming = upcoming,
+                                insights = overview,
                                 actions = actions,
                                 onOpenSplits = { page = Page.SPLITS },
                                 modifier = m,
@@ -500,11 +517,11 @@ class MainActivity : FragmentActivity() {
     private enum class Page { MAIN, SORT, BUDGETS, SETTINGS, SPLITS, WRAPPED }
 
     private suspend fun exportBackup(uri: Uri) {
-        val rows = spendApp.repository.allOnce()
+        val (csv, count) = spendApp.repository.backupCsv()
         val ok = runCatching {
-            contentResolver.openOutputStream(uri)?.use { it.write(CsvBackup.write(rows).toByteArray()) } ?: error("no stream")
+            contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) } ?: error("no stream")
         }.isSuccess
-        toast(if (ok) "Exported ${rows.size} payments" else "Couldn't save the backup")
+        toast(if (ok) "Exported $count payments" else "Couldn't save the backup")
     }
 
     private suspend fun importBackup(uri: Uri) {

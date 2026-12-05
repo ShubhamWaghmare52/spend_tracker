@@ -17,6 +17,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -34,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.shubham.spendtracker.data.ManualPayment
@@ -177,28 +179,82 @@ fun AddPaymentDialog(
 }
 
 /** A balance that doesn't add up, offered as a payment to fill in. */
+/**
+ * Balances the bank reported that the recorded payments don't explain, as one compact card: the amount
+ * first, then the account and a short window, with Add and Ignore on each.
+ */
 @Composable
-fun MissingPaymentCard(gap: BalanceGap, onAdd: () -> Unit, onDismiss: () -> Unit) {
-    val less = gap.amountPaise < 0
+fun BalanceCheckCard(gaps: List<BalanceGap>, onAdd: (BalanceGap) -> Unit, onDismiss: (BalanceGap) -> Unit) {
     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Possible missing payment", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                "${accountLabel(gap.bank, gap.last4)} has ${formatRupees(abs(gap.amountPaise))} " +
-                    "${if (less) "less" else "more"} than your recorded payments explain, between " +
-                    "${formatDay(gap.from)}, ${formatTime(gap.from)} and ${formatDay(gap.to)}, ${formatTime(gap.to)}.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                if (less) "Probably a payment the bank sent no SMS for." else "Probably money you received without an SMS.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("Dismiss") }
-                Button(onClick = onAdd) { Text("Add payment") }
+        Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Text("Balance check", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Money your bank's balance shows moving, with no SMS or notification for it",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            gaps.forEachIndexed { i, gap ->
+                if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                GapRow(gap, onAdd = { onAdd(gap) }, onDismiss = { onDismiss(gap) })
             }
         }
     }
+}
+
+@Composable
+private fun GapRow(gap: BalanceGap, onAdd: () -> Unit, onDismiss: () -> Unit) {
+    val out = gap.amountPaise < 0
+    val amount = formatRupees(abs(gap.amountPaise))
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (out) "Went out unrecorded" else "Came in unrecorded", fontWeight = FontWeight.Medium)
+                Text(
+                    "${accountLabel(gap.bank, gap.last4)} · ${gapWindow(gap.from, gap.to)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                (if (out) "−" else "+") + amount,
+                Modifier.padding(end = 8.dp),
+                fontWeight = FontWeight.SemiBold,
+                color = if (out) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (gap.counted.isNotEmpty()) {
+            val c = gap.counted
+            Text(
+                "Counts " + if (c.size == 1) {
+                    "the ${formatRupees(c[0].amountPaise)} ${if (c[0].type == TxnType.CREDIT) "received" else "paid"} on ${sourceLabel(c[0].sourceApp)}, ${formatDay(c[0].timestamp)}"
+                } else {
+                    "${c.size} payments from UPI apps in this time"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text("Ignore") }
+            TextButton(onClick = onAdd) { Text(if (out) "Add payment" else "Add money in") }
+        }
+    }
+}
+
+/** "Sat, 28 Nov · 10:59–11:06 am" within a day, else "Fri, 20 Nov – Tue, 24 Nov". */
+internal fun gapWindow(from: Long, to: Long): String {
+    val zone = ZoneId.systemDefault()
+    val a = Instant.ofEpochMilli(from).atZone(zone)
+    val b = Instant.ofEpochMilli(to).atZone(zone)
+    if (a.toLocalDate() != b.toLocalDate()) return "${formatDay(from)} – ${formatDay(to)}"
+    val sameHalf = (a.hour < 12) == (b.hour < 12)
+    val start = if (sameHalf) formatTime(from).substringBeforeLast(' ') else formatTime(from)
+    return "${formatDay(from)} · $start–${formatTime(to)}"
 }

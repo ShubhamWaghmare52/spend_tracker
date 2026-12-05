@@ -262,6 +262,12 @@ class TransactionRepository(private val dao: TransactionDao) {
 
     suspend fun allOnce(): List<Transaction> = dao.all()
 
+    /** Every payment and every split, for a backup. */
+    suspend fun backupCsv(): Pair<String, Int> {
+        val rows = dao.all()
+        return CsvBackup.write(rows, dao.allSplits()) to rows.size
+    }
+
     suspend fun spentInCategorySince(category: String, from: Long): Long = dao.spentInCategorySince(category, from)
 
     /**
@@ -269,13 +275,19 @@ class TransactionRepository(private val dao: TransactionDao) {
      * re-scan recorded it with the phone's receive time and the backup has the bank's send time.
      * Categories the user picked are remembered for their merchants. Returns how many were added.
      */
-    suspend fun importBackup(rows: List<Transaction>): Int = ingestLock.withLock {
+    suspend fun importBackup(backup: List<CsvBackup.Row>): Int = ingestLock.withLock {
         var added = 0
-        for (row in rows) {
-            if (dao.countSame(row.timestamp, row.amountPaise, row.type.name) > 0) continue
+        for ((row, splits) in backup) {
             val near = dao.candidates(row.timestamp - Deduper.WINDOW_MS, row.timestamp + Deduper.WINDOW_MS, row.upiRef)
-            if (near.any { Deduper.sameRecord(it, row) }) continue
-            dao.insert(row.copy(id = 0))
+            val existing = near.firstOrNull { it.timestamp == row.timestamp && it.amountPaise == row.amountPaise && it.type == row.type }
+                ?: near.firstOrNull { Deduper.sameRecord(it, row) }
+            if (existing != null) {
+                // Already here: bring back its splits if it has none (backups before 1.8 didn't keep them).
+                if (splits.isNotEmpty() && dao.splitsFor(existing.id).isEmpty()) dao.insertSplits(splits.map { it.copy(txnId = existing.id) })
+                continue
+            }
+            val id = dao.insert(row.copy(id = 0))
+            if (splits.isNotEmpty()) dao.insertSplits(splits.map { it.copy(txnId = id) })
             added++
             val key = Categorizer.merchantKey(row.merchant) ?: continue
             if (row.category != Categorizer.categorize(row.type, row.merchant, row.rawText)) {

@@ -1,5 +1,9 @@
 package com.shubham.spendtracker.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -118,8 +122,19 @@ private fun LimitRing(spent: Long, limit: Long, pace: Float?, period: Period, fi
         DailyLimit.Level.OVER -> BrandCoral
     }
     val target = if (limit > 0) (spent.toFloat() / limit).coerceIn(0f, 1f) else 0f
+    val spoken = if (limit > 0) {
+        val left = limit - spent
+        "${formatRupeesShort(spent)} spent of a ${formatRupeesShort(limit)} limit, " +
+            if (left >= 0) "${formatRupeesShort(left)} left" else "${formatRupeesShort(-left)} over"
+    } else {
+        "No spending limit set"
+    }
     Column(
-        Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(4.dp),
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClickLabel = if (limit > 0) "Change limit" else "Set a limit", onClick = onClick)
+            .clearAndSetSemantics { contentDescription = spoken; role = Role.Button }
+            .padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
@@ -196,8 +211,8 @@ private fun EyeToggle(hidden: Boolean, onClick: () -> Unit) {
             val stroke = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round)
             val eye = androidx.compose.ui.graphics.Path().apply {
                 moveTo(w * 0.05f, h * 0.5f)
-                quadraticBezierTo(w * 0.5f, h * 0.02f, w * 0.95f, h * 0.5f)
-                quadraticBezierTo(w * 0.5f, h * 0.98f, w * 0.05f, h * 0.5f)
+                quadraticTo(w * 0.5f, h * 0.02f, w * 0.95f, h * 0.5f)
+                quadraticTo(w * 0.5f, h * 0.98f, w * 0.05f, h * 0.5f)
                 close()
             }
             drawPath(eye, OnBrandMuted, style = stroke)

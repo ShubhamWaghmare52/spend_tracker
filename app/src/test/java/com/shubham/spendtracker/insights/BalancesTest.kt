@@ -144,6 +144,21 @@ class BalancesTest {
         assertTrue(Balances.gaps(rows + loose).isEmpty())
     }
 
+    @Test fun aNotificationOnlyPaymentThatExplainsPartOfAGapIsCounted() {
+        // ₹500, then a ₹2,000 Google Pay credit with no bank SMS, then a ₹1,000 debit leaving ₹1,350:
+        // ₹1,850 more than recorded is really the ₹2,000 in and ₹150 out that nothing recorded.
+        val gpay = txn(15, TxnType.CREDIT, 200000, "Google Pay", "MEERA S paid you ₹2,000.00", source = TxnSource.NOTIFICATION)
+        val rows = listOf(bob(10, TxnType.DEBIT, 10000, "500.00"), gpay, bob(20, TxnType.DEBIT, 100000, "1350.00"))
+        val gap = Balances.gaps(rows).single()
+        assertEquals(-15000L, gap.amountPaise)
+        assertEquals(listOf(gpay), gap.counted)
+        // A payment that doesn't bring the gap closer to zero isn't counted.
+        val unrelated = txn(15, TxnType.DEBIT, 900000, "Google Pay", "Paid ₹9,000.00", source = TxnSource.NOTIFICATION)
+        val wide = Balances.gaps(listOf(bob(10, TxnType.DEBIT, 10000, "500.00"), unrelated, bob(20, TxnType.CREDIT, 30000, "620.00"))).single()
+        assertEquals(-18000L, wide.amountPaise)
+        assertTrue(wide.counted.isEmpty())
+    }
+
     @Test fun notificationOnlyPaymentExplainsAGap() {
         // A Google Pay credit with no bank SMS: the next balance is higher, but that's this payment.
         val rows = listOf(

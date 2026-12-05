@@ -1,5 +1,7 @@
 package com.shubham.spendtracker.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -64,11 +66,8 @@ import com.shubham.spendtracker.insights.AccountBalance
 import com.shubham.spendtracker.insights.Balances
 import com.shubham.spendtracker.insights.Upcoming
 import com.shubham.spendtracker.insights.UpcomingPayment
-import com.shubham.spendtracker.data.UpcomingDebit
 import com.shubham.spendtracker.insights.MonthFlow
-import com.shubham.spendtracker.insights.RecurringDetector
 import com.shubham.spendtracker.insights.Savings
-import java.time.YearMonth
 import com.shubham.spendtracker.insights.RecurringPayment
 import com.shubham.spendtracker.data.ManualPayment
 import com.shubham.spendtracker.data.Split
@@ -155,10 +154,9 @@ fun HomeScreen(
     onSetLimit: (Long) -> Unit,
     lowBalance: Long,
     onSetLowBalance: (Long) -> Unit,
-    dismissedGaps: Set<String>,
     onDismissGap: (String) -> Unit,
     splits: List<Split>,
-    upcoming: List<UpcomingDebit>,
+    insights: OverviewInsights,
     actions: TxnActions,
     onOpenSplits: () -> Unit,
     modifier: Modifier = Modifier,
@@ -259,7 +257,7 @@ fun HomeScreen(
         }
 
         // Bank balances from the SMS, with the low-balance alert amount
-        val balances = remember(txns) { Balances.latest(txns) }
+        val balances = insights.balances
         if (showBalances && balances.isNotEmpty()) {
             Entrance(2, playIntro) {
                 BalancesCard(balances, lowBalance, onEditAlert = { editingLowBalance = true })
@@ -267,20 +265,16 @@ fun HomeScreen(
         }
 
         // Autopays, mandates and EMIs the bank said are coming, with a warning when the balance won't cover them
-        val coming = remember(upcoming, txns, balances) { Upcoming.pending(upcoming, txns, balances, System.currentTimeMillis()) }
+        val coming = insights.upcoming
         if (coming.isNotEmpty()) {
             Entrance(2, playIntro) { UpcomingCard(coming, showBalances) }
         }
 
         // Balances that don't add up: money that moved without an SMS or notification (last 30 days)
-        val gaps = remember(txns, dismissedGaps) {
-            Balances.gaps(txns, since = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000)
-                .filter { gap -> dismissedGaps.none(gap::sameAs) }
-                .take(2)
-        }
-        gaps.forEach { gap ->
+        val gaps = insights.gaps
+        if (gaps.isNotEmpty()) {
             Entrance(2, playIntro) {
-                MissingPaymentCard(gap, onAdd = { addingPayment = paymentFor(gap) }, onDismiss = { onDismissGap(gap.key) })
+                BalanceCheckCard(gaps, onAdd = { addingPayment = paymentFor(it) }, onDismiss = { onDismissGap(it.key) })
             }
         }
 
@@ -341,9 +335,9 @@ fun HomeScreen(
 
         // Savings: money in vs out over six months (Month view only)
         if (period == Period.MONTH) {
-            val flows = remember(txns) { Savings.lastMonths(txns, YearMonth.now()) }
-            val now = flows.last()
-            if (flows.any { it.incomePaise > 0 || it.spentPaise > 0 }) {
+            val flows = insights.savings
+            val now = flows.lastOrNull()
+            if (now != null && flows.any { it.incomePaise > 0 || it.spentPaise > 0 }) {
                 Entrance(4, playIntro) {
                     SectionCard(
                         "Savings",
@@ -361,7 +355,7 @@ fun HomeScreen(
         }
 
         // Recurring payments: EMIs, recharges, subscriptions
-        val recurring = remember(txns) { RecurringDetector.detect(txns, LocalDate.now()) }
+        val recurring = insights.recurring
         if (recurring.isNotEmpty()) {
             Entrance(4, playIntro) {
                 SectionCard(
@@ -381,7 +375,7 @@ fun HomeScreen(
         val byCategory = spent.groupBy { it.category }
             .mapValues { (_, v) -> v.sumOf { it.amountPaise } }
             .entries.sortedByDescending { it.value }
-        val unsorted = remember(txns) { uncategorisedCount(txns) }
+        val unsorted = insights.unsorted
         Entrance(4, playIntro) {
         SectionCard(
             "Where it went",
@@ -442,7 +436,7 @@ fun HomeScreen(
     addingPayment?.let { initial ->
         AddPaymentDialog(
             initial,
-            accounts = remember(txns) { Balances.latest(txns) },
+            accounts = insights.balances,
             onDismiss = { addingPayment = null },
             onSave = { actions.addPayment(it); addingPayment = null },
         )
@@ -476,11 +470,13 @@ private fun BarChart(
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
     val selectedStyle = labelStyle.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
     val max = (values.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    val spoken = "Spending by day. " + labels.take(todayIndex + 1).mapIndexed { i, l -> "$l ${formatRupeesShort(values[i])}" }.joinToString(", ")
 
     Canvas(
         Modifier
             .fillMaxWidth()
             .height(170.dp)
+            .semantics { contentDescription = spoken }
             .pointerInput(values.size, todayIndex) {
                 detectTapGestures { o ->
                     val i = (o.x / (size.width.toFloat() / values.size)).toInt().coerceIn(0, values.size - 1)
@@ -555,6 +551,13 @@ private fun CalendarHeatmap(
     val rows = (offset + values.size + 6) / 7
     val max = (values.maxOrNull() ?: 0L).coerceAtLeast(1L)
     fun shade(v: Long) = if (v == 0L) 0f else 0.25f + 0.75f * kotlin.math.sqrt(v.toFloat() / max)
+    val upToToday = values.take(todayIndex + 1)
+    val busiest = upToToday.withIndex().maxByOrNull { it.value }
+    val spoken = buildString {
+        append("Spending calendar. ${formatRupeesShort(upToToday.sum())} so far")
+        if (busiest != null && busiest.value > 0) append(", most on the ${busiest.index + 1}${ordinal(busiest.index + 1)}, ${formatRupeesShort(busiest.value)}")
+        append(". ${upToToday.count { it == 0L }} days with no spending.")
+    }
 
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth()) {
@@ -566,6 +569,7 @@ private fun CalendarHeatmap(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(7f / (rows * CellHeight))
+                .semantics { contentDescription = spoken }
                 .pointerInput(values.size, todayIndex, offset) {
                     detectTapGestures { o ->
                         val cell = size.width / 7f
@@ -728,8 +732,11 @@ private fun SavingsChart(flows: List<MonthFlow>, growth: () -> Float) {
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
     val max = flows.maxOf { maxOf(it.incomePaise, it.spentPaise) }.coerceAtLeast(1L)
+    val spoken = "Money in and spending by month. " + flows.joinToString(". ") { f ->
+        "${f.month.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)}: ${formatRupeesShort(f.incomePaise)} in, ${formatRupeesShort(f.spentPaise)} spent"
+    }
     Column(Modifier.padding(horizontal = 16.dp)) {
-        Canvas(Modifier.fillMaxWidth().height(140.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(140.dp).semantics { contentDescription = spoken }) {
             val labelH = 20.dp.toPx()
             val chartH = size.height - labelH
             val slot = size.width / flows.size
@@ -941,3 +948,5 @@ private fun BalancesCard(balances: List<AccountBalance>, threshold: Long, onEdit
 @Composable
 private fun LimitDialog(current: Long, onDismiss: () -> Unit, onSave: (Long) -> Unit) =
     AmountDialog("Daily spending limit", current, "Remove limit", onDismiss, onSave)
+
+private fun ordinal(n: Int) = if (n % 100 in 11..13) "th" else when (n % 10) { 1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th" }

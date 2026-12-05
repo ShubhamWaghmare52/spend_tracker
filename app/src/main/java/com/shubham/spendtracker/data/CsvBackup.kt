@@ -14,15 +14,20 @@ import java.time.format.DateTimeFormatter
 object CsvBackup {
     val HEADER = listOf(
         "date", "type", "amount", "merchant", "category", "account", "upi_ref",
-        "source", "source_app", "timestamp", "message", "note", "tags",
+        "source", "source_app", "timestamp", "message", "note", "tags", "splits",
     )
 
-    // Backups made before notes and tags existed.
+    // Backups made before notes and tags existed, and before splits were backed up (1.7 and older).
     private val HEADER_V1 = HEADER.take(11)
+    private val HEADER_V2 = HEADER.take(13)
+
+    /** A payment from a backup, with the friends' shares of it. Split txnIds are 0 until restored. */
+    data class Row(val txn: Transaction, val splits: List<Split> = emptyList())
 
     private val dateFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
-    fun write(txns: List<Transaction>, zone: ZoneId = ZoneId.systemDefault()): String = buildString {
+    fun write(txns: List<Transaction>, splits: List<Split> = emptyList(), zone: ZoneId = ZoneId.systemDefault()): String = buildString {
+        val byTxn = splits.groupBy { it.txnId }
         appendLine(HEADER.joinToString(","))
         txns.sortedBy { it.timestamp }.forEach { t ->
             appendLine(
@@ -40,20 +45,21 @@ object CsvBackup {
                     t.rawText,
                     t.note.orEmpty(),
                     t.tags.orEmpty(),
+                    writeSplits(byTxn[t.id].orEmpty()),
                 ).joinToString(",") { escape(it) },
             )
         }
     }
 
     /** Parses a backup. Throws [IllegalArgumentException] if the file isn't one of ours. */
-    fun read(text: String): List<Transaction> {
+    fun read(text: String): List<Row> {
         val rows = parse(text.removePrefix("﻿")).filter { row -> row.any { it.isNotEmpty() } }
         val header = rows.firstOrNull()
-        require(header == HEADER || header == HEADER_V1) { "Not a Spend Tracker backup" }
+        require(header == HEADER || header == HEADER_V2 || header == HEADER_V1) { "Not a Spend Tracker backup" }
         val width = header!!.size
         return rows.drop(1).mapIndexed { i, r ->
             require(r.size == width) { "Row ${i + 2} has ${r.size} columns, expected $width" }
-            Transaction(
+            val txn = Transaction(
                 amountPaise = BigDecimal(r[2]).movePointRight(2).longValueExact(),
                 type = TxnType.valueOf(r[1]),
                 merchant = r[3].ifEmpty { null },
@@ -67,8 +73,21 @@ object CsvBackup {
                 note = r.getOrNull(11)?.ifEmpty { null },
                 tags = r.getOrNull(12)?.ifEmpty { null },
             )
+            Row(txn, readSplits(r.getOrNull(13).orEmpty()))
         }
     }
+
+    // One field per payment: "50.00@1764573000000@Rahul;50.00@@Amit" (share, when paid back, name).
+    // Names come from a comma-separated list, so they hold no commas; ";" is dropped from them.
+    private fun writeSplits(splits: List<Split>): String = splits.joinToString(";") { s ->
+        "${BigDecimal.valueOf(s.sharePaise, 2).toPlainString()}@${s.settledAt ?: ""}@${s.person.replace(";", " ").trim()}"
+    }
+
+    private fun readSplits(field: String): List<Split> =
+        field.split(';').filter { it.isNotBlank() }.map { part ->
+            val (share, settled, person) = part.split('@', limit = 3).also { require(it.size == 3) { "Bad split \"$part\"" } }
+            Split(txnId = 0, person = person, sharePaise = BigDecimal(share).movePointRight(2).longValueExact(), settledAt = settled.toLongOrNull())
+        }
 
     private fun escape(s: String): String =
         if (s.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + s.replace("\"", "\"\"") + "\"" else s

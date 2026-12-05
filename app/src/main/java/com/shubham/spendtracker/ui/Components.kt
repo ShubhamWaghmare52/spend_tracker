@@ -63,6 +63,7 @@ import com.shubham.spendtracker.data.Split
 import com.shubham.spendtracker.data.Tags
 import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.parser.Categorizer
+import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
 
 @Composable
@@ -361,6 +362,9 @@ fun TxnDetailSheet(
                     Text(txn.rawText, Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall)
                 }
             }
+            if (txn.source != TxnSource.MANUAL) {
+                TextButton(onClick = { actions.reportWrongReading(txn) }) { Text("Wrong amount or payee? Report it") }
+            }
             TextButton(
                 onClick = { actions.delete(txn); onDismiss() },
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -378,6 +382,7 @@ class TxnActions(
     val removeSplits: (Transaction) -> Unit,
     val setSettled: (Split, Boolean) -> Unit,
     val addPayment: (ManualPayment) -> Unit,
+    val reportWrongReading: (Transaction) -> Unit = {},
 )
 
 @Composable

@@ -20,6 +20,8 @@ object AppSettings {
         val unusualAlerts: Boolean = true,
         /** Follow the phone's dark mode, or force light / dark. */
         val theme: ThemeMode = ThemeMode.SYSTEM,
+        /** The user's own UPI ID, added to split reminders so friends can pay straight back. */
+        val upiId: String = "",
     )
 
     private const val PREFS = "settings"
@@ -40,6 +42,7 @@ object AppSettings {
             .putBoolean("show_balances", next.showBalances)
             .putBoolean("unusual_alerts", next.unusualAlerts)
             .putString("theme", next.theme.name)
+            .putString("upi_id", next.upiId)
             .apply()
         publish(next)
     }
@@ -57,6 +60,7 @@ object AppSettings {
             showBalances = p.getBoolean("show_balances", true),
             unusualAlerts = p.getBoolean("unusual_alerts", true),
             theme = runCatching { ThemeMode.valueOf(p.getString("theme", null) ?: "") }.getOrDefault(ThemeMode.SYSTEM),
+            upiId = p.getString("upi_id", null).orEmpty(),
         )
     }
 }

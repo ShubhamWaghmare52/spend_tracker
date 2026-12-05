@@ -27,7 +27,18 @@ data class AccountBalance(
  * Money that moved on an account between two balance SMS without any record of it:
  * negative when the balance is lower than expected (a payment out is missing).
  */
-data class BalanceGap(val bank: String, val last4: String?, val from: Long, val to: Long, val amountPaise: Long) {
+data class BalanceGap(
+    val bank: String,
+    val last4: String?,
+    val from: Long,
+    val to: Long,
+    val amountPaise: Long,
+    /**
+     * Payments in the window that the app couldn't tie to an account (a UPI app's notification alone),
+     * already counted into [amountPaise]: a ₹2,000 Google Pay credit turns "₹1,850 more" into "₹150 less".
+     */
+    val counted: List<Transaction> = emptyList(),
+) {
     val key: String get() = "$bank:${last4.orEmpty()}:$from:$to"
 
     /**
@@ -102,8 +113,9 @@ object Balances {
                 val reading = parse(t.rawText) ?: continue
                 previous?.let { (from, balance) ->
                     val gap = reading - (balance + moved)
-                    if (abs(gap) >= MIN_GAP_PAISE && t.timestamp >= since && !explained(gap, unattributed, from, t.timestamp)) {
-                        found += BalanceGap(account.first, account.second, from, t.timestamp, gap)
+                    if (abs(gap) >= MIN_GAP_PAISE && t.timestamp >= since) {
+                        val (left, counted) = unexplained(gap, unattributed, from, t.timestamp)
+                        if (abs(left) >= MIN_GAP_PAISE) found += BalanceGap(account.first, account.second, from, t.timestamp, left, counted)
                     }
                 }
                 previous = t.timestamp to reading
@@ -142,9 +154,17 @@ object Balances {
 
     private fun signed(t: Transaction) = if (t.type == TxnType.CREDIT) t.amountPaise else -t.amountPaise
 
-    private fun explained(gap: Long, unattributed: List<Transaction>, from: Long, to: Long): Boolean {
-        val inside = unattributed.filter { it.timestamp in (from + 1)..to }.map(::signed)
-        return abs(gap - inside.sum()) < TOLERANCE_PAISE || inside.any { abs(gap - it) < TOLERANCE_PAISE }
+    /**
+     * What's left of [gap] once payments the app couldn't tie to an account are counted, and which ones
+     * were. All of them, or the one, that leave the least unexplained; 0 when they explain it all.
+     */
+    private fun unexplained(gap: Long, unattributed: List<Transaction>, from: Long, to: Long): Pair<Long, List<Transaction>> {
+        val inside = unattributed.filter { it.timestamp in (from + 1)..to }
+        val options = listOf(gap to emptyList<Transaction>()) +
+            (if (inside.size > 1) listOf(gap - inside.sumOf(::signed) to inside) else emptyList()) +
+            inside.map { gap - signed(it) to listOf(it) }
+        val best = options.minBy { abs(it.first) }
+        return if (abs(best.first) < TOLERANCE_PAISE) 0L to best.second else best
     }
 
     // Payments the user added carry the account's bank by name; everything else by its SMS sender.

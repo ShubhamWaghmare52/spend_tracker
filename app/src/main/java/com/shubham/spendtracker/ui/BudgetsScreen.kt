@@ -14,6 +14,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,6 +47,7 @@ internal fun budgetCategoryOrder(budgets: Map<String, Long>, spentByCat: Map<Str
         .sortedWith(compareByDescending<String> { it in budgets }.thenByDescending { spentByCat[it] ?: 0L })
 
 /** Monthly budget per category, with this month's spend against each. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BudgetsScreen(
     txns: List<Transaction>,
@@ -49,6 +56,7 @@ fun BudgetsScreen(
     modifier: Modifier = Modifier,
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
+    var adding by remember { mutableStateOf(false) }
     val monthStart = Budgets.startOfMonth()
     val spentByCat = remember(txns) {
         txns.filter { it.timestamp >= monthStart && it.type == TxnType.DEBIT && it.category != Categorizer.SELF }
@@ -63,8 +71,7 @@ fun BudgetsScreen(
         item(key = "header") {
             Column(Modifier.padding(vertical = 8.dp)) {
                 Text(
-                    "Set a monthly budget for any category. You'll get a notification at 80% and when you go over, " +
-                        "and a summary on the 1st of each month.",
+                    "You're notified at 80% and when you go over.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (budgetTotal > 0) {
@@ -85,18 +92,43 @@ fun BudgetsScreen(
                 Spacer(Modifier.height(12.dp))
             }
         }
-        item(key = "list") {
-            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    categories.forEachIndexed { i, cat ->
-                        BudgetRow(cat, spentByCat[cat] ?: 0L, budgets[cat] ?: 0L) { editing = cat }
-                        if (i < categories.lastIndex) {
-                            HorizontalDivider(
-                                Modifier.padding(start = 70.dp, end = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                            )
+        // Only the budgets that are set; the rest are one tap away under "Add budget".
+        val budgeted = categories.filter { it in budgets }
+        if (budgeted.isEmpty()) {
+            item(key = "empty") {
+                Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("🎯", style = MaterialTheme.typography.displaySmall)
+                    Spacer(Modifier.height(8.dp))
+                    Text("No budgets yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Pick a category you'd like to keep an eye on.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            item(key = "list") {
+                Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Column(Modifier.padding(vertical = 4.dp)) {
+                        budgeted.forEachIndexed { i, cat ->
+                            BudgetRow(cat, spentByCat[cat] ?: 0L, budgets[cat] ?: 0L) { editing = cat }
+                            if (i < budgeted.lastIndex) {
+                                HorizontalDivider(
+                                    Modifier.padding(start = 70.dp, end = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                )
+                            }
                         }
                     }
+                }
+            }
+        }
+        if (budgeted.size < categories.size) {
+            item(key = "add") {
+                Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Add budget")
                 }
             }
         }
@@ -105,6 +137,37 @@ fun BudgetsScreen(
     // Sheets and dialogs are separate windows above the lock screen: leave them out while locked.
     if (LocalAppLocked.current) return
 
+    if (adding) {
+        ModalBottomSheet(onDismissRequest = { adding = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Column(Modifier.padding(bottom = 32.dp)) {
+                Text(
+                    "Budget for…",
+                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                // Biggest spending first: the categories most worth a budget.
+                categories.filter { it !in budgets }.forEach { cat ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { adding = false; editing = cat }.padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CategoryAvatar(cat, 36.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text(cat, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                        val spent = spentByCat[cat] ?: 0L
+                        if (spent > 0) {
+                            Text(
+                                "${formatRupeesShort(spent)} this month",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
     editing?.let { cat ->
         AmountDialog(
             "${categoryEmoji(cat)} $cat · monthly budget",

@@ -67,6 +67,21 @@ object Upcoming {
         }
     }
 
+    /**
+     * Repeating payments the bank hasn't announced: one whose amount is close to a notice's and whose
+     * next date is within [ANNOUNCED_DAYS] of the notice's due date is that notice, so it's shown once.
+     */
+    fun unannounced(recurring: List<RecurringPayment>, coming: List<UpcomingPayment>, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<RecurringPayment> =
+        recurring.filterNot { r ->
+            coming.any { c ->
+                val due = java.time.Instant.ofEpochMilli(c.notice.dueAt).atZone(zone).toLocalDate()
+                abs(java.time.temporal.ChronoUnit.DAYS.between(due, r.nextDue)) <= ANNOUNCED_DAYS &&
+                    abs(c.notice.amountPaise - r.typicalPaise) <= r.typicalPaise / 10
+            }
+        }
+
+    private const val ANNOUNCED_DAYS = 5
+
     /** The account the debit comes from: the one numbered in the notice, or the bank's only account. */
     private fun balanceFor(n: UpcomingDebit, bank: String?, balances: List<AccountBalance>): AccountBalance? {
         if (bank == null) return null

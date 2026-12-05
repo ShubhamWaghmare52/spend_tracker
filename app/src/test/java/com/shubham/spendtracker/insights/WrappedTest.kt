@@ -55,4 +55,16 @@ class WrappedTest {
         assertEquals(YearMonth.of(2026, 10), Wrapped.monthFor(LocalDate.parse("2026-11-03")))
         assertEquals(YearMonth.of(2026, 11), Wrapped.monthFor(LocalDate.parse("2026-11-15")))
     }
+
+    @Test fun comparesWithTheSameDaysOfTheMonthBefore() {
+        val txns = listOf(
+            t("2026-09-03", 100, "Swiggy", "Food"),
+            t("2026-09-20", 400, "Amazon", "Shopping"),
+            t("2026-09-05", 900, "me@okaxis", "Self transfer"), // not spending
+            t("2026-09-06", 700, null, "Income", TxnType.CREDIT), // not spending
+            t("2026-10-02", 50, "Swiggy", "Food"), // this month
+        )
+        assertEquals(10000L, Wrapped.spentBefore(txns, YearMonth.of(2026, 10), throughDay = 10, zone = ZoneOffset.UTC))
+        assertEquals(50000L, Wrapped.spentBefore(txns, YearMonth.of(2026, 10), throughDay = null, zone = ZoneOffset.UTC))
+    }
 }

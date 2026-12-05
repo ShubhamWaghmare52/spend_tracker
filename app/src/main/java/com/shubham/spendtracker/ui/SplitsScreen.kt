@@ -113,7 +113,7 @@ fun SplitsScreen(
                     Column(Modifier.weight(1f)) {
                         Text("${sp.person} · ${formatRupees(sp.sharePaise)}", fontWeight = FontWeight.Medium)
                         Text(
-                            "Paid back ${relativeDay(sp.settledAt!!)} · ${byId[sp.txnId]?.merchant ?: "payment"}",
+                            "Paid back ${relativeDay(sp.settledAt!!)} · ${payeeName(byId[sp.txnId]?.merchant) ?: "payment"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = CreditGreen,
                             maxLines = 1,
@@ -158,7 +158,7 @@ private fun PersonCard(shares: List<Split>, byId: Map<Long, Transaction>, action
                 val t = byId[sp.txnId]
                 Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(t?.merchant ?: "Payment", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(payeeName(t?.merchant) ?: "Payment", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             "${t?.let { relativeDay(it.timestamp) } ?: ""} · share ${formatRupees(sp.sharePaise)}",
                             style = MaterialTheme.typography.bodySmall,

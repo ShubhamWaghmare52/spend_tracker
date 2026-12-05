@@ -70,6 +70,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import com.shubham.spendtracker.ui.AppIcons
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.runtime.getValue
@@ -275,16 +283,33 @@ class MainActivity : FragmentActivity() {
                 val setCategory: (Transaction, String) -> Unit = { t, c -> app.appScope.launch { app.repository.setCategory(t, c) } }
                 val splits by app.repository.splits.collectAsStateWithLifecycle(emptyList())
                 val overview by androidx.lifecycle.viewmodel.compose.viewModel<com.shubham.spendtracker.ui.OverviewViewModel>().insights.collectAsStateWithLifecycle()
+                val snackbar = remember { SnackbarHostState() }
+                val uiScope = rememberCoroutineScope()
+                // Categories by how often they're used, for the short list in a payment's details.
+                val categoryOrder = rememberUpdatedState(
+                    remember(txns) { txns.groupingBy { it.category }.eachCount().entries.sortedByDescending { it.value }.map { it.key } },
+                )
                 val actions = remember {
                     TxnActions(
                         setCategory = setCategory,
-                        delete = { t -> app.appScope.launch { app.repository.delete(t) } },
+                        // Removing is one tap, so it can be undone for a few seconds.
+                        delete = { t ->
+                            app.appScope.launch {
+                                val splitsOf = app.repository.delete(t)
+                                uiScope.launch {
+                                    snackbar.currentSnackbarData?.dismiss()
+                                    val result = snackbar.showSnackbar("Payment removed", "Undo", duration = SnackbarDuration.Short)
+                                    if (result == SnackbarResult.ActionPerformed) app.appScope.launch { app.repository.restore(t, splitsOf) }
+                                }
+                            }
+                        },
                         saveNote = { t, note, tags -> app.appScope.launch { app.repository.saveNote(t, note, tags) } },
                         split = { t, people -> app.appScope.launch { app.repository.split(t, people) } },
                         removeSplits = { t -> app.appScope.launch { app.repository.removeSplits(t) } },
                         setSettled = { sp, on -> app.appScope.launch { app.repository.setSettled(sp, on) } },
                         addPayment = { p -> app.appScope.launch { app.repository.addManual(p) } },
                         reportWrongReading = { t -> CrashReporter.sendWrongReading(context, t) },
+                        categoryOrder = { categoryOrder.value },
                     )
                 }
 
@@ -301,11 +326,14 @@ class MainActivity : FragmentActivity() {
                                 Text(
                                     when (page) {
                                         Page.SORT -> "Sort payments"
-                                        Page.BUDGETS -> "Budgets"
                                         Page.SETTINGS -> "Settings"
-                                        Page.SPLITS -> "Split expenses"
                                         Page.WRAPPED -> "Month in review"
-                                        Page.MAIN -> if (tab == 0) "Spend Tracker" else "Payments"
+                                        Page.MAIN -> when (tab) {
+                                            TAB_PAYMENTS -> "Payments"
+                                            TAB_SPLITS -> "Split expenses"
+                                            TAB_BUDGETS -> "Budgets"
+                                            else -> "Spend Tracker"
+                                        }
                                     },
                                 )
                             },
@@ -318,13 +346,11 @@ class MainActivity : FragmentActivity() {
                             },
                             actions = {
                                 if (page == Page.MAIN) {
+                                    IconButton(onClick = { page = Page.SETTINGS }) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
                                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
                                     DropdownMenu(expanded = menuOpen && !locked, onDismissRequest = { menuOpen = false }) {
                                         DropdownMenuItem(text = { Text("Sort payments") }, onClick = { menuOpen = false; page = Page.SORT })
-                                        DropdownMenuItem(text = { Text("Budgets") }, onClick = { menuOpen = false; page = Page.BUDGETS })
-                                        DropdownMenuItem(text = { Text("Split expenses") }, onClick = { menuOpen = false; page = Page.SPLITS })
-                                        DropdownMenuItem(text = { Text("Month in review ✨") }, onClick = { menuOpen = false; page = Page.WRAPPED })
-                                        DropdownMenuItem(text = { Text("Settings") }, onClick = { menuOpen = false; page = Page.SETTINGS })
+                                        DropdownMenuItem(text = { Text("Month in review") }, onClick = { menuOpen = false; page = Page.WRAPPED })
                                         HorizontalDivider()
                                         DropdownMenuItem(
                                             text = { Text("Export backup (CSV)") },
@@ -340,7 +366,7 @@ class MainActivity : FragmentActivity() {
                         )
                     },
                     floatingActionButton = {
-                        if (page == Page.MAIN && tab == 1) {
+                        if (page == Page.MAIN && tab == TAB_PAYMENTS) {
                             ExtendedFloatingActionButton(
                                 onClick = { addingPayment = true },
                                 icon = { Icon(Icons.Filled.Add, null) },
@@ -351,11 +377,14 @@ class MainActivity : FragmentActivity() {
                     bottomBar = {
                         if (page == Page.MAIN) {
                             NavigationBar {
-                                NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Filled.Home, null) }, label = { Text("Overview") })
-                                NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Payments") })
+                                NavigationBarItem(tab == TAB_OVERVIEW, { tab = TAB_OVERVIEW }, { Icon(Icons.Filled.Home, null) }, label = { Text("Overview") })
+                                NavigationBarItem(tab == TAB_PAYMENTS, { tab = TAB_PAYMENTS }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Payments") })
+                                NavigationBarItem(tab == TAB_SPLITS, { tab = TAB_SPLITS }, { Icon(AppIcons.Group, null) }, label = { Text("Splits") })
+                                NavigationBarItem(tab == TAB_BUDGETS, { tab = TAB_BUDGETS }, { Icon(AppIcons.PieChart, null) }, label = { Text("Budgets") })
                             }
                         }
                     },
+                    snackbarHost = { SnackbarHost(snackbar) },
                 ) { padding ->
                     // Pages slide in from the right over the tabs; tabs slide in the direction you move.
                     AnimatedContent(
@@ -373,7 +402,7 @@ class MainActivity : FragmentActivity() {
                         val m = Modifier.padding(padding)
                         when {
                             shownPage == Page.SORT -> SortScreen(txns, setCategory, m)
-                            shownPage == Page.BUDGETS -> BudgetsScreen(
+                            shownPage == Page.MAIN && shownTab == TAB_BUDGETS -> BudgetsScreen(
                                 txns, budgets.orEmpty(),
                                 onSetBudget = { cat, paise ->
                                     Budgets.set(context, cat, paise)
@@ -381,7 +410,7 @@ class MainActivity : FragmentActivity() {
                                 },
                                 modifier = m,
                             )
-                            shownPage == Page.SPLITS -> SplitsScreen(
+                            shownPage == Page.MAIN && shownTab == TAB_SPLITS -> SplitsScreen(
                                 txns, splits, actions,
                                 upiId = settings?.upiId.orEmpty(),
                                 onSetUpiId = { id -> AppSettings.update(context) { it.copy(upiId = id) } },
@@ -409,7 +438,7 @@ class MainActivity : FragmentActivity() {
                                 onTurnOffBackup = { AutoBackup.disable(context) },
                                 modifier = m,
                             )
-                            shownTab == 0 -> HomeScreen(
+                            shownTab == TAB_OVERVIEW -> HomeScreen(
                                 txns = txns,
                                 playIntro = !introPlayed,
                                 onIntroStarted = { introPlayed = true },
@@ -457,7 +486,8 @@ class MainActivity : FragmentActivity() {
                                 splits = splits,
                                 insights = overview,
                                 actions = actions,
-                                onOpenSplits = { page = Page.SPLITS },
+                                onOpenSplits = { tab = TAB_SPLITS },
+                                onOpenReview = { page = Page.WRAPPED },
                                 modifier = m,
                             )
                             else -> TransactionsScreen(txns, splits, actions, m)
@@ -514,7 +544,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private enum class Page { MAIN, SORT, BUDGETS, SETTINGS, SPLITS, WRAPPED }
+    private enum class Page { MAIN, SORT, SETTINGS, WRAPPED }
 
     private suspend fun exportBackup(uri: Uri) {
         val (csv, count) = spendApp.repository.backupCsv()
@@ -550,6 +580,12 @@ class MainActivity : FragmentActivity() {
         private const val SPLASH_MIN_MS = 750L
         private const val SPLASH_EXIT_MS = 320L
         private const val SMS_PROMPT_SKIPPED_MS = 500L
+
+        // Bottom tabs.
+        private const val TAB_OVERVIEW = 0
+        private const val TAB_PAYMENTS = 1
+        private const val TAB_SPLITS = 2
+        private const val TAB_BUDGETS = 3
 
         // Bump when the SMS parser improves so existing imports are re-parsed once.
         private const val PARSER_VERSION = 16

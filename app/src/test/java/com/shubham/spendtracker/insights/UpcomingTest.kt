@@ -54,4 +54,16 @@ class UpcomingTest {
         // A bank with no known balance gives no warning.
         assertNull(Upcoming.pending(listOf(notice(sender = "AX-HDFCBK-S")), emptyList(), listOf(bob(0)), due - day).single().shortfallPaise)
     }
+
+    @Test fun aRepeatingPaymentTheBankAnnouncedIsShownOnce() {
+        val zone = java.time.ZoneOffset.UTC
+        val dueDate = java.time.Instant.ofEpochMilli(due).atZone(zone).toLocalDate()
+        fun repeat(amount: Long, next: java.time.LocalDate) =
+            RecurringPayment("StreamFlix", "Subscriptions", amount, 30, next.minusDays(30), next, 3)
+        val coming = Upcoming.pending(listOf(notice()), emptyList(), emptyList(), due - day)
+        assertTrue(Upcoming.unannounced(listOf(repeat(199900, dueDate.plusDays(2))), coming, zone).isEmpty())
+        // A different amount, or a date weeks away, is another payment.
+        assertEquals(1, Upcoming.unannounced(listOf(repeat(49900, dueDate)), coming, zone).size)
+        assertEquals(1, Upcoming.unannounced(listOf(repeat(199900, dueDate.plusDays(20))), coming, zone).size)
+    }
 }

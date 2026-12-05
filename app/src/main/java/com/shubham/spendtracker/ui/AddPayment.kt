@@ -1,6 +1,15 @@
 package com.shubham.spendtracker.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -185,17 +194,34 @@ fun AddPaymentDialog(
  */
 @Composable
 fun BalanceCheckCard(gaps: List<BalanceGap>, onAdd: (BalanceGap) -> Unit, onDismiss: (BalanceGap) -> Unit) {
+    // One line until opened: the gaps matter, but not more than the rest of the Overview.
+    var open by rememberSaveable { mutableStateOf(false) }
     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                Text("Balance check", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Money your bank's balance shows moving, with no SMS or notification for it",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Column(Modifier.padding(bottom = if (open) 8.dp else 0.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { open = !open }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("⚖️", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "${gaps.size} balance ${if (gaps.size == 1) "gap" else "gaps"} to check",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "Your balance moved with no SMS or notification for it",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (open) "Hide gaps" else "Show gaps",
                 )
             }
-            gaps.forEachIndexed { i, gap ->
+            if (open) gaps.forEachIndexed { i, gap ->
                 if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 GapRow(gap, onAdd = { onAdd(gap) }, onDismiss = { onDismiss(gap) })
             }
@@ -213,22 +239,16 @@ private fun GapRow(gap: BalanceGap, onAdd: () -> Unit, onDismiss: () -> Unit) {
             .padding(start = 16.dp, end = 8.dp, top = 8.dp)
             .semantics(mergeDescendants = true) {},
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (out) "Went out unrecorded" else "Came in unrecorded", fontWeight = FontWeight.Medium)
-                Text(
-                    "${accountLabel(gap.bank, gap.last4)} · ${gapWindow(gap.from, gap.to)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                (if (out) "−" else "+") + amount,
-                Modifier.padding(end = 8.dp),
-                fontWeight = FontWeight.SemiBold,
-                color = if (out) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            )
-        }
+        Text(
+            if (out) "$amount went out with no record" else "$amount came in with no record",
+            fontWeight = FontWeight.Medium,
+            color = if (out) MaterialTheme.colorScheme.error else CreditGreen,
+        )
+        Text(
+            "${accountLabel(gap.bank, gap.last4)} · ${gapWindow(gap.from, gap.to)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         if (gap.counted.isNotEmpty()) {
             val c = gap.counted
             Text(
@@ -242,8 +262,8 @@ private fun GapRow(gap: BalanceGap, onAdd: () -> Unit, onDismiss: () -> Unit) {
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = onDismiss) { Text("Ignore") }
-            TextButton(onClick = onAdd) { Text(if (out) "Add payment" else "Add money in") }
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Ignore") }
+            TextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (out) "Add payment" else "Add money in") }
         }
     }
 }

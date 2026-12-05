@@ -1,6 +1,11 @@
 package com.shubham.spendtracker.ui
 
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,12 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,7 +29,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.insights.WrapStats
 import com.shubham.spendtracker.insights.Wrapped
@@ -38,51 +37,34 @@ import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
 
-private data class StoryPage(val emoji: String, val kicker: String, val headline: String, val detail: String, val colors: List<Color>)
+private data class Fact(val emoji: String, val label: String, val value: String, val detail: String?)
 
-// Each page gets its own gradient so swiping feels like a story, not a list.
-private val palettes = listOf(
-    listOf(Color(0xFF2A8A72), Color(0xFF0E4A3C)),
-    listOf(Color(0xFFE76F51), Color(0xFF8C2F1C)),
-    listOf(Color(0xFF5C6BC0), Color(0xFF26306E)),
-    listOf(Color(0xFFD81B60), Color(0xFF6D0F33)),
-    listOf(Color(0xFF00897B), Color(0xFF004D45)),
-    listOf(Color(0xFFEF6C00), Color(0xFF7A3500)),
-    listOf(Color(0xFF8E24AA), Color(0xFF45105A)),
-    listOf(Color(0xFF2A8A72), Color(0xFF0E4A3C)),
-)
-
-private fun pagesFor(w: WrapStats, isCurrentMonth: Boolean): List<StoryPage> {
-    val monthName = w.month.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+private fun factsFor(w: WrapStats): List<Fact> = buildList {
     val share = (w.topCategoryPaise * 100 / w.spentPaise.coerceAtLeast(1)).toInt()
-    val pages = buildList {
-        add(StoryPage("✨", if (isCurrentMonth) "$monthName so far" else "$monthName in review",
-            formatRupeesShort(w.spentPaise), "spent across ${w.payments} payments", palettes[0]))
-        add(StoryPage(categoryEmoji(w.topCategory), "Most of it went on", w.topCategory,
-            "${formatRupeesShort(w.topCategoryPaise)} · $share% of your spending", palettes[1]))
-        w.topMerchant?.let {
-            add(StoryPage("🏆", "Your number one place", it, "${formatRupeesShort(w.topMerchantPaise)} this month", palettes[2]))
-        }
-        w.mostVisited?.let {
-            add(StoryPage("🔁", "Your regular", it, "You paid them ${w.visits} times", palettes[3]))
-        }
-        add(StoryPage("💥", "Biggest single payment", formatRupeesShort(w.biggest.amountPaise),
-            "${w.biggest.merchant ?: w.biggest.category} · ${formatDay(w.biggest.timestamp)}", palettes[4]))
-        add(StoryPage("📅", "Your priciest day of the week",
-            w.priciestWeekday.getDisplayName(TextStyle.FULL, Locale.ENGLISH) + "s",
-            "${formatRupeesShort(w.priciestWeekdayPaise)} spent on them", palettes[5]))
-        w.savingsRate?.let { rate ->
-            add(
-                if (rate >= 0) StoryPage("🐷", "You kept", "$rate%", "of the money that came in", palettes[6])
-                else StoryPage("📉", "Heads up", "${-rate}% over", "you spent more than came in", palettes[6]),
-            )
-        }
+    add(Fact(categoryEmoji(w.topCategory), "Most went on", w.topCategory, "${formatRupeesShort(w.topCategoryPaise)} · $share%"))
+    w.topMerchant?.let { add(Fact("🏆", "Top place", payeeName(it) ?: it, formatRupeesShort(w.topMerchantPaise))) }
+    add(
+        Fact(
+            "💥", "Biggest payment", formatRupeesShort(w.biggest.amountPaise),
+            "${payeeName(w.biggest.merchant) ?: w.biggest.category} · ${formatDay(w.biggest.timestamp)}",
+        ),
+    )
+    w.mostVisited?.let { add(Fact("🔁", "Paid most often", payeeName(it) ?: it, "${w.visits} times")) }
+    add(
+        Fact(
+            "📅", "Priciest day of the week", w.priciestWeekday.getDisplayName(TextStyle.FULL, Locale.ENGLISH) + "s",
+            formatRupeesShort(w.priciestWeekdayPaise),
+        ),
+    )
+    w.savingsRate?.let { rate ->
+        add(
+            if (rate >= 0) Fact("🐷", "Kept from what came in", "$rate%", null)
+            else Fact("📉", "Spent more than came in", "${-rate}% over", null),
+        )
     }
-    return pages + StoryPage("👋", "That's a wrap", "See you next month", "Keep tracking, it all adds up", palettes[7])
 }
 
-/** A swipeable, story-style recap of a month's spending. */
-@OptIn(ExperimentalFoundationApi::class)
+/** A month's spending on one page: the total against the month before, then the few facts worth knowing. */
 @Composable
 fun WrappedScreen(txns: List<Transaction>, onDone: () -> Unit, modifier: Modifier = Modifier) {
     val month = remember { Wrapped.monthFor(LocalDate.now()) }
@@ -93,67 +75,61 @@ fun WrappedScreen(txns: List<Transaction>, onDone: () -> Unit, modifier: Modifie
         }
         return
     }
-    val pages = remember(stats) { pagesFor(stats, month == YearMonth.now()) }
-    val pager = rememberPagerState { pages.size }
+    val isCurrent = month == YearMonth.now()
+    // Compare like with like: this month so far against the same days of last month.
+    val before = remember(txns) { Wrapped.spentBefore(txns, month, if (isCurrent) LocalDate.now().dayOfMonth else null) }
+    val monthName = month.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+    val prevName = month.minusMonths(1).month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+    val facts = remember(stats) { factsFor(stats) }
 
-    Column(modifier.fillMaxSize().padding(16.dp)) {
-        HorizontalPager(pager, Modifier.weight(1f), pageSpacing = 12.dp) { i ->
-            val p = pages[i]
-            // Entrance keyed per page so content rises in each time a page is swiped to.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(32.dp))
-                    .background(Brush.linearGradient(p.colors)),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (pager.currentPage == i) {
-                    Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Entrance(0, true) { Text(p.emoji, fontSize = 64.sp) }
-                        Spacer(Modifier.height(24.dp))
-                        Entrance(1, true) {
-                            Text(p.kicker, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp))
+                .background(Brush.linearGradient(listOf(BrandGradientStart, BrandGradientEnd)))
+                .padding(24.dp),
+        ) {
+            Text(if (isCurrent) "$monthName so far" else monthName, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.titleMedium)
+            Text(formatRupeesShort(stats.spentPaise), color = Color.White, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Text("across ${stats.payments} payments", color = Color.White.copy(alpha = 0.85f))
+            if (before > 0) {
+                val diff = stats.spentPaise - before
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    when {
+                        diff > 0 -> "▲ ${formatRupeesShort(diff)} more than $prevName${if (isCurrent) " by this date" else ""}"
+                        diff < 0 -> "▼ ${formatRupeesShort(-diff)} less than $prevName${if (isCurrent) " by this date" else ""}"
+                        else -> "Same as $prevName"
+                    },
+                    color = Color.White,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.padding(vertical = 4.dp)) {
+                facts.forEachIndexed { i, f ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(f.emoji, style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(f.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(f.value, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Entrance(2, true) {
-                            Text(p.headline, color = Color.White, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        f.detail?.let {
+                            Spacer(Modifier.width(8.dp))
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
                         }
-                        Spacer(Modifier.height(12.dp))
-                        Entrance(3, true) {
-                            Text(p.detail, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-                        }
-                        if (i == pages.lastIndex) {
-                            Spacer(Modifier.height(32.dp))
-                            Button(
-                                onClick = onDone,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = p.colors.last()),
-                            ) { Text("Done", fontWeight = FontWeight.SemiBold) }
-                        }
+                    }
+                    if (i < facts.lastIndex) {
+                        HorizontalDivider(Modifier.padding(start = 56.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     }
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            repeat(pages.size) { i ->
-                Box(
-                    Modifier
-                        .padding(horizontal = 3.dp)
-                        .size(width = if (i == pager.currentPage) 20.dp else 8.dp, height = 8.dp)
-                        .background(
-                            if (i == pager.currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
-                            RoundedCornerShape(50),
-                        ),
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Swipe for more",
-            Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

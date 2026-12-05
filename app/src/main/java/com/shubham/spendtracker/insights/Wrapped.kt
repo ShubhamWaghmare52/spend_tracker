@@ -63,4 +63,17 @@ object Wrapped {
             savingsRate = if (income > 0) ((income - total) * 100 / income).toInt() else null,
         )
     }
+
+    /**
+     * Spending in the month before [month], up to and including day [throughDay] when given (so a month
+     * in progress is compared with the same stretch of the one before).
+     */
+    fun spentBefore(txns: List<Transaction>, month: YearMonth, throughDay: Int?, zone: ZoneId = ZoneId.systemDefault()): Long {
+        val prev = month.minusMonths(1)
+        return txns.filter { t ->
+            val d = Instant.ofEpochMilli(t.timestamp).atZone(zone).toLocalDate()
+            t.type == TxnType.DEBIT && t.category != Categorizer.SELF && YearMonth.from(d) == prev &&
+                (throughDay == null || d.dayOfMonth <= throughDay)
+        }.sumOf { it.amountPaise }
+    }
 }

@@ -16,7 +16,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -52,7 +63,7 @@ fun uncategorisedCount(txns: List<Transaction>) = txns.count { it.type == TxnTyp
  * Walks through payments still in "Other", biggest merchants first. One tap categorises
  * every payment to that merchant, now and in future.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SortScreen(txns: List<Transaction>, onSetCategory: (Transaction, String) -> Unit, modifier: Modifier = Modifier) {
     val groups = remember(txns) { uncategorised(txns) }
@@ -60,6 +71,13 @@ fun SortScreen(txns: List<Transaction>, onSetCategory: (Transaction, String) -> 
     val startTotal = remember { groups.sumOf { it.total }.coerceAtLeast(1) }
     val remaining = groups.sumOf { it.total }
     val choices = remember { Categorizer.all - listOf(Categorizer.OTHER, Categorizer.INCOME) }
+    var picking by remember { mutableStateOf<String?>(null) }
+    fun sort(g: MerchantGroup, cat: String) {
+        // A merchant group updates all its payments in one go; unnamed ones go one by one.
+        if (g.merchant != null) onSetCategory(g.txns.first(), cat) else g.txns.forEach { onSetCategory(it, cat) }
+    }
+    // People are usually transfers: that's the one suggestion worth a single tap.
+    val suggested = groups.filter { Categorizer.looksLikePerson(it.merchant) }
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
         item(key = "header") {
@@ -90,6 +108,12 @@ fun SortScreen(txns: List<Transaction>, onSetCategory: (Transaction, String) -> 
                     strokeCap = StrokeCap.Round,
                     drawStopIndicator = {},
                 )
+                if (suggested.size > 1) {
+                    Spacer(Modifier.height(8.dp))
+                    FilledTonalButton(onClick = { suggested.forEach { sort(it, Categorizer.TRANSFERS) } }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Accept all ${suggested.size} suggestions")
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -111,8 +135,6 @@ fun SortScreen(txns: List<Transaction>, onSetCategory: (Transaction, String) -> 
 
         items(groups, key = { it.key }) { g ->
             val person = Categorizer.looksLikePerson(g.merchant)
-            // People are usually transfers; put that first so it's one obvious tap.
-            val ordered = if (person) listOf(Categorizer.TRANSFERS) + (choices - Categorizer.TRANSFERS) else choices
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -120,11 +142,11 @@ fun SortScreen(txns: List<Transaction>, onSetCategory: (Transaction, String) -> 
             ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CategoryAvatar(if (person) Categorizer.TRANSFERS else Categorizer.OTHER)
+                        MerchantAvatar(g.merchant, if (person) Categorizer.TRANSFERS else Categorizer.OTHER)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                g.merchant ?: "No merchant name",
+                                payeeName(g.merchant) ?: "No merchant name",
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -138,22 +160,41 @@ fun SortScreen(txns: List<Transaction>, onSetCategory: (Transaction, String) -> 
                         Text(formatRupeesShort(g.total), fontWeight = FontWeight.SemiBold)
                     }
                     Spacer(Modifier.height(12.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ordered.forEachIndexed { i, cat ->
-                            val suggested = person && i == 0
-                            FilterChip(
-                                selected = suggested,
-                                onClick = {
-                                    // A merchant group updates all its payments in one go; unnamed ones go one by one.
-                                    if (g.merchant != null) onSetCategory(g.txns.first(), cat)
-                                    else g.txns.forEach { onSetCategory(it, cat) }
-                                },
-                                label = { Text("${categoryEmoji(cat)} $cat") },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                ),
-                            )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (person) {
+                            FilledTonalButton(onClick = { sort(g, Categorizer.TRANSFERS) }) {
+                                Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("${categoryEmoji(Categorizer.TRANSFERS)} ${Categorizer.TRANSFERS}")
+                            }
+                            TextButton(onClick = { picking = g.key }) { Text("Something else") }
+                        } else {
+                            OutlinedButton(onClick = { picking = g.key }) { Text("Choose category") }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // Sheets and dialogs are separate windows above the lock screen: leave them out while locked.
+    if (LocalAppLocked.current) return
+    groups.find { it.key == picking }?.let { g ->
+        ModalBottomSheet(onDismissRequest = { picking = null }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
+                Text(payeeName(g.merchant) ?: "No merchant name", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (g.merchant != null) "Every payment to them, now and in future" else "These ${g.txns.size} payments",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(16.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    choices.forEach { cat ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { sort(g, cat); picking = null },
+                            label = { Text("${categoryEmoji(cat)} $cat") },
+                        )
                     }
                 }
             }

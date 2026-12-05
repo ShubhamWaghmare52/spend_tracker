@@ -21,6 +21,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -74,58 +84,58 @@ fun SettingsScreen(
         Spacer(Modifier.height(16.dp))
         SettingsGroup("Privacy") {
             ToggleRow(
-                "🔒", "App lock",
-                "Ask for fingerprint, face or screen lock when opening the app, and after a minute in the background.",
+                "🔒", "App lock", "Fingerprint or screen lock to open",
                 settings.appLock, onToggleLock,
+                info = "Asks for your fingerprint, face or screen lock when you open the app, and again after a minute in the background.",
             )
             Divider()
             ToggleRow(
-                "🙈", "Hide amounts",
-                "Show amounts as ₹•••• in the app and widget. Tap the eye on the Overview to switch quickly.",
+                "🙈", "Hide amounts", "Show amounts as ₹••••",
                 settings.hideAmounts, onToggleHideAmounts,
+                info = "Hides amounts in the app and the widget. Tap the eye on the Overview to switch quickly.",
             )
             Divider()
             ToggleRow(
-                "🏦", "Show bank balances",
-                "Show the balance of each bank account on the Overview. Low-balance alerts still work when this is off.",
+                "🏦", "Show bank balances", "On the Overview",
                 settings.showBalances, onToggleShowBalances,
+                info = "Shows each bank account's balance from its SMS. Low-balance alerts still work when this is off.",
             )
         }
         Spacer(Modifier.height(16.dp))
         SettingsGroup("Alerts") {
             ToggleRow(
-                "🚨", "Unusual payment alerts",
-                "Notify me about payments that look out of character: much bigger than usual, a large first payment to someone new, or late at night.",
+                "🚨", "Unusual payment alerts", "Payments that look out of character",
                 settings.unusualAlerts, onToggleUnusualAlerts,
+                info = "Notifies you about a payment much bigger than usual, a large first payment to someone new, or one late at night.",
             )
         }
         Spacer(Modifier.height(16.dp))
         SettingsGroup("Backup") {
             if (!backup.on) {
                 ActionRow(
-                    "💾", "Automatic backup",
-                    "Off. Saves your payments and splits as a CSV every week into a folder you choose, such as one Google Drive syncs. The last ${AutoBackup.KEEP} are kept.",
+                    "💾", "Automatic backup", "Off · tap to choose a folder",
                     onChooseBackupFolder,
+                    info = "Saves your payments and splits as a CSV every week into a folder you choose, such as one Google Drive syncs. The last ${AutoBackup.KEEP} are kept.",
                 )
             } else {
                 val last = when {
                     backup.lastAt == 0L -> "Not backed up yet"
-                    backup.lastOk -> "Last backup ${formatDay(backup.lastAt)}, ${formatTime(backup.lastAt)}"
-                    else -> "The last backup failed on ${formatDay(backup.lastAt)}. Choose the folder again if it was moved or deleted."
+                    backup.lastOk -> "Last backup: ${relativeDay(backup.lastAt)}, ${formatTime(backup.lastAt)}"
+                    else -> "Last backup failed: ${relativeDay(backup.lastAt)}. Choose the folder again"
                 }
-                ActionRow("💾", "Back up now", "Weekly into ${backup.folderName ?: "your folder"}. $last", onBackUpNow)
+                ActionRow("💾", "Back up now", last, onBackUpNow, warn = !backup.lastOk)
                 Divider()
-                ActionRow("📁", "Change folder", "Backups go to the folder you choose next", onChooseBackupFolder)
+                ActionRow("📁", "Change folder", "Weekly into ${backup.folderName ?: "your folder"}", onChooseBackupFolder)
                 Divider()
-                ActionRow("⏹️", "Turn off automatic backup", "Backups already saved stay in the folder", onTurnOffBackup)
+                ActionRow("⏹️", "Turn off automatic backup", "Saved backups stay in the folder", onTurnOffBackup)
             }
         }
         Spacer(Modifier.height(16.dp))
         SettingsGroup("Help") {
             ActionRow(
-                "🐞", "Report a problem",
-                "Opens your email app with the app version and a log of recent captures. No message text or phone numbers are included and merchant names are hidden. You review it before sending.",
+                "🐞", "Report a problem", "Opens your email app",
                 onReportProblem,
+                info = "The email has the app version and a log of recent captures. No message text or phone numbers are included and merchant names are hidden. You review it before sending.",
             )
         }
         Spacer(Modifier.height(24.dp))
@@ -157,25 +167,30 @@ private fun Divider() =
     HorizontalDivider(Modifier.padding(start = 56.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
 @Composable
-private fun ActionRow(emoji: String, title: String, subtitle: String, onClick: () -> Unit) {
+private fun ActionRow(emoji: String, title: String, subtitle: String, onClick: () -> Unit, info: String? = null, warn: Boolean = false) {
     Row(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(start = 16.dp, end = if (info != null) 4.dp else 16.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(emoji, style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.Medium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
+        info?.let { InfoButton(title, it) }
     }
 }
 
 @Composable
-private fun ToggleRow(emoji: String, title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun ToggleRow(emoji: String, title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit, info: String? = null) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -189,7 +204,25 @@ private fun ToggleRow(emoji: String, title: String, subtitle: String, checked: B
             Text(title, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.width(12.dp))
+        info?.let { InfoButton(title, it) }
+        Spacer(Modifier.width(4.dp))
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** ⓘ that explains a setting in full, so the row itself stays one line. */
+@Composable
+private fun InfoButton(title: String, text: String) {
+    var open by remember { mutableStateOf(false) }
+    IconButton(onClick = { open = true }) {
+        Icon(Icons.Outlined.Info, contentDescription = "About $title", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (open && !LocalAppLocked.current) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(title) },
+            text = { Text(text) },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("OK") } },
+        )
     }
 }

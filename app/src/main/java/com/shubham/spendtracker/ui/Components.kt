@@ -29,7 +29,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -90,13 +95,13 @@ private val monogramColors = listOf(
  * Falls back to the plain category tile when there's no payee name.
  */
 @Composable
-fun MerchantAvatar(merchant: String?, category: String, size: Dp = 42.dp) {
+fun MerchantAvatar(merchant: String?, category: String, size: Dp = 42.dp, modifier: Modifier = Modifier) {
     if (merchant.isNullOrBlank()) {
-        CategoryAvatar(category, size)
+        Box(modifier) { CategoryAvatar(category, size) }
         return
     }
     val badge = size * 0.46f
-    Box(Modifier.size(size + badge * 0.25f)) {
+    Box(modifier.size(size + badge * 0.25f)) {
         Box(
             Modifier
                 .size(size)
@@ -123,8 +128,13 @@ fun MerchantAvatar(merchant: String?, category: String, size: Dp = 42.dp) {
     }
 }
 
+/** "+₹500" for money in, "−₹500" for money out: the sign carries the meaning, not only the colour. */
 fun amountText(t: Transaction): String =
-    (if (t.type == TxnType.CREDIT) "+" else "") + formatRupees(t.amountPaise)
+    (if (t.type == TxnType.CREDIT) "+" else "−") + formatRupees(t.amountPaise)
+
+/** The payee as it reads in lists: a tidied name, or what the money was when there's none. */
+fun payeeLabel(t: Transaction): String =
+    payeeName(t.merchant) ?: if (t.type == TxnType.CREDIT) "Money received" else t.category
 
 @Composable
 fun amountColor(t: Transaction) =
@@ -143,7 +153,7 @@ fun TxnRow(t: Transaction, onClick: () -> Unit, showDay: Boolean = false) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                t.merchant ?: t.category,
+                payeeLabel(t),
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -286,13 +296,42 @@ fun TxnDetailSheet(
                 .padding(bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            MerchantAvatar(txn.merchant, txn.category, 64.dp)
+            // Less common actions sit in a menu, so the sheet ends with what people change most.
+            Box(Modifier.fillMaxWidth()) {
+                MerchantAvatar(txn.merchant, txn.category, 64.dp, Modifier.align(Alignment.Center))
+                Box(Modifier.align(Alignment.TopEnd)) {
+                    var menuOpen by remember { mutableStateOf(false) }
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More actions") }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (txn.source != TxnSource.MANUAL) {
+                            DropdownMenuItem(
+                                text = { Text("Wrong amount or payee? Report it") },
+                                onClick = { menuOpen = false; actions.reportWrongReading(txn) },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Not a payment — remove", color = MaterialTheme.colorScheme.error) },
+                            onClick = { menuOpen = false; actions.delete(txn); onDismiss() },
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(12.dp))
+            val shown = payeeName(txn.merchant)
             Text(
-                txn.merchant ?: "Unknown payee",
+                shown ?: if (credit) "Money received" else "Unknown payee",
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
             )
+            // The name as the bank or UPI app sent it, when the tidy one differs.
+            if (txn.merchant != null && shown != txn.merchant) {
+                Text(
+                    txn.merchant,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
             Text(
                 amountText(txn),
                 style = MaterialTheme.typography.displaySmall,
@@ -330,13 +369,20 @@ fun TxnDetailSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
+                // The current category and the five used most, then the rest on request.
+                var showAll by remember { mutableStateOf(false) }
+                val order = remember { actions.categoryOrder() }
+                val shortList = remember(txn.category) { (listOf(txn.category) + order).distinct().take(6) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Categorizer.all.forEach { cat ->
+                    (if (showAll) (shortList + order + Categorizer.all).distinct() else shortList).forEach { cat ->
                         FilterChip(
                             selected = cat == txn.category,
                             onClick = { if (cat != txn.category) actions.setCategory(txn, cat) },
                             label = { Text("${categoryEmoji(cat)} $cat") },
                         )
+                    }
+                    if (!showAll) {
+                        FilterChip(selected = false, onClick = { showAll = true }, label = { Text("More…") })
                     }
                 }
             }
@@ -362,13 +408,6 @@ fun TxnDetailSheet(
                     Text(txn.rawText, Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall)
                 }
             }
-            if (txn.source != TxnSource.MANUAL) {
-                TextButton(onClick = { actions.reportWrongReading(txn) }) { Text("Wrong amount or payee? Report it") }
-            }
-            TextButton(
-                onClick = { actions.delete(txn); onDismiss() },
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) { Text("Not a payment — remove") }
         }
     }
 }
@@ -383,6 +422,8 @@ class TxnActions(
     val setSettled: (Split, Boolean) -> Unit,
     val addPayment: (ManualPayment) -> Unit,
     val reportWrongReading: (Transaction) -> Unit = {},
+    /** Categories, most used first, for the short list in the payment details. */
+    val categoryOrder: () -> List<String> = { Categorizer.all },
 )
 
 @Composable

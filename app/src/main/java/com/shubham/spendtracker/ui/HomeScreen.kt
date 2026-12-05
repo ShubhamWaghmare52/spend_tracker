@@ -69,6 +69,8 @@ import com.shubham.spendtracker.insights.UpcomingPayment
 import com.shubham.spendtracker.insights.MonthFlow
 import com.shubham.spendtracker.insights.Savings
 import com.shubham.spendtracker.insights.RecurringPayment
+import com.shubham.spendtracker.insights.WrapStats
+import com.shubham.spendtracker.insights.Wrapped
 import com.shubham.spendtracker.data.ManualPayment
 import com.shubham.spendtracker.data.Split
 import com.shubham.spendtracker.data.Transaction
@@ -159,6 +161,7 @@ fun HomeScreen(
     insights: OverviewInsights,
     actions: TxnActions,
     onOpenSplits: () -> Unit,
+    onOpenReview: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var period by rememberSaveable { mutableStateOf(Period.WEEK) }
@@ -264,10 +267,16 @@ fun HomeScreen(
             }
         }
 
-        // Autopays, mandates and EMIs the bank said are coming, with a warning when the balance won't cover them
+        // One "Coming up" list: autopays, mandates and EMIs the bank announced (with a warning when the
+        // balance won't cover them), then repeating payments it hasn't announced.
         val coming = insights.upcoming
-        if (coming.isNotEmpty()) {
-            Entrance(2, playIntro) { UpcomingCard(coming, showBalances) }
+        val repeating = remember(insights) { Upcoming.unannounced(insights.recurring, coming) }
+        if (coming.isNotEmpty() || repeating.isNotEmpty()) {
+            Entrance(2, playIntro) {
+                UpcomingCard(coming, repeating, insights.recurring.sumOf { it.typicalPaise }, showBalances) { r ->
+                    listQuery = PaymentQuery(payeeName(r.merchant) ?: r.merchant, 0, Long.MAX_VALUE, merchant = r.merchant)
+                }
+            }
         }
 
         // Balances that don't add up: money that moved without an SMS or notification (last 30 days)
@@ -295,7 +304,13 @@ fun HomeScreen(
                     }
                 }
             }
-            Period.WEEK, Period.MONTH -> {
+            // Nothing spent yet (a Sunday morning, the 1st): one line instead of an empty chart.
+            Period.WEEK, Period.MONTH -> if (spentTotal == 0L) {
+                SectionCard(
+                    if (period == Period.WEEK) "No spending yet this week" else "No spending yet this month",
+                    subtitle = if (prevTotal > 0) "By this time ${period.noun} you'd spent ${formatRupeesShort(prevTotal)}" else null,
+                ) {}
+            } else {
                 val start = startDate(period)
                 val days = if (period == Period.WEEK) 7 else start.lengthOfMonth()
                 val perDay = LongArray(days)
@@ -354,36 +369,16 @@ fun HomeScreen(
             }
         }
 
-        // Recurring payments: EMIs, recharges, subscriptions
-        val recurring = insights.recurring
-        if (recurring.isNotEmpty()) {
-            Entrance(4, playIntro) {
-                SectionCard(
-                    "Upcoming payments",
-                    subtitle = "${formatRupeesShort(recurring.sumOf { it.typicalPaise })} a month in repeating payments",
-                ) {
-                    recurring.take(5).forEach { r ->
-                        RecurringRow(r) {
-                            listQuery = PaymentQuery(r.merchant, 0, Long.MAX_VALUE, merchant = r.merchant)
-                        }
-                    }
-                }
-            }
-        }
-
         // Categories
         val byCategory = spent.groupBy { it.category }
             .mapValues { (_, v) -> v.sumOf { it.amountPaise } }
             .entries.sortedByDescending { it.value }
         val unsorted = insights.unsorted
-        Entrance(4, playIntro) {
+        if (byCategory.isNotEmpty()) Entrance(4, playIntro) {
         SectionCard(
             "Where it went",
             subtitle = if (period == Period.MONTH && budgets.isNotEmpty()) "Bars show your monthly budgets" else null,
-            trailing = if (unsorted > 0) "Sort $unsorted" else null,
-            onTrailing = onOpenSort,
         ) {
-            if (byCategory.isEmpty()) EmptyLine("No spending in this period.")
             byCategory.forEach { (cat, amt) ->
                 BreakdownRow(
                     category = cat,
@@ -396,7 +391,10 @@ fun HomeScreen(
                     onClick = { listQuery = PaymentQuery("${categoryEmoji(cat)} $cat", periodStart, Long.MAX_VALUE, category = cat) },
                 )
             }
+            if (unsorted > 0) SortPrompt(unsorted, onOpenSort)
         }
+        } else if (unsorted > 0) {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) { SortPrompt(unsorted, onOpenSort) }
         }
 
         // Top merchants
@@ -410,16 +408,23 @@ fun HomeScreen(
                     BreakdownRow(
                         category = list.first().category,
                         merchant = merchant,
-                        title = merchant,
+                        title = payeeName(merchant) ?: merchant,
                         subtitle = "${list.size} ${if (list.size == 1) "payment" else "payments"} · ${list.first().category}",
                         amount = amt,
                         share = amt.toFloat() / spentTotal.coerceAtLeast(1),
                         fill = growth::value,
-                        onClick = { listQuery = PaymentQuery(merchant, periodStart, Long.MAX_VALUE, merchant = merchant) },
+                        onClick = { listQuery = PaymentQuery(payeeName(merchant) ?: merchant, periodStart, Long.MAX_VALUE, merchant = merchant) },
                     )
                 }
             }
             }
+        }
+
+        // The month's recap, one tap away
+        val reviewMonth = remember { Wrapped.monthFor(LocalDate.now()) }
+        val review = remember(txns) { Wrapped.compute(txns, reviewMonth) }
+        if (review != null) {
+            Entrance(5, playIntro) { ReviewCard(review, onOpenReview) }
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -710,9 +715,9 @@ private fun RecurringRow(r: RecurringPayment, onClick: () -> Unit) {
         MerchantAvatar(r.merchant, r.category, 40.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(r.merchant, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(payeeName(r.merchant) ?: r.merchant, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                "Monthly · last paid ${r.lastPaid.format(DateTimeFormatter.ofPattern("d MMM"))}",
+                "Usually around the ${r.nextDue.dayOfMonth}${ordinal(r.nextDue.dayOfMonth)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -872,33 +877,91 @@ private fun SetupCard(smsGranted: Boolean, smsBlocked: Boolean, notifEnabled: Bo
 }
 
 @Composable
-private fun UpcomingCard(coming: List<UpcomingPayment>, showBalances: Boolean) {
-    SectionCard("Coming up", subtitle = "Autopays and EMIs your bank has announced") {
+private fun UpcomingCard(
+    coming: List<UpcomingPayment>,
+    repeating: List<RecurringPayment>,
+    monthlyRepeating: Long,
+    showBalances: Boolean,
+    onOpenRepeating: (RecurringPayment) -> Unit,
+) {
+    SectionCard(
+        "Coming up",
+        subtitle = if (monthlyRepeating > 0) "${formatRupeesShort(monthlyRepeating)} a month in repeating payments" else "Announced by your bank",
+    ) {
         coming.forEach { c ->
             val n = c.notice
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    MerchantAvatar(n.payee, Categorizer.OTHER, 40.dp)
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(n.payee ?: "Automatic debit", fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(payeeName(n.payee) ?: "Automatic debit", fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            listOfNotNull(dueLabel(n.dueAt), c.bank).joinToString(" · "),
+                            listOfNotNull("Bank notice", c.bank).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text(formatRupees(n.amountPaise), fontWeight = FontWeight.SemiBold)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(formatRupees(n.amountPaise), fontWeight = FontWeight.SemiBold)
+                        Text(dueLabel(n.dueAt), style = MaterialTheme.typography.labelMedium, color = WarnAmber, fontWeight = FontWeight.Medium)
+                    }
                 }
                 val short = c.shortfallPaise
                 if (showBalances && short != null && c.balance != null) {
                     Text(
-                        "${c.balance.bank}${c.balance.last4?.let { " ••$it" } ?: ""} has " +
-                            "${if (c.balance.exact) "" else "≈ "}${formatRupeesShort(c.balance.balancePaise)}. " +
-                            "Add ${formatRupeesShort(short)} to cover it.",
+                        "Short by ${formatRupeesShort(short)}: ${c.balance.bank}${c.balance.last4?.let { " ••$it" } ?: ""} has " +
+                            "${if (c.balance.exact) "" else "≈ "}${formatRupeesShort(c.balance.balancePaise)}",
+                        Modifier.padding(start = 52.dp, top = 2.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
             }
+        }
+        repeating.take(5).forEach { r -> RecurringRow(r) { onOpenRepeating(r) } }
+    }
+}
+
+@Composable
+private fun SortPrompt(count: Int, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("🗂️", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            "$count ${if (count == 1) "payment needs" else "payments need"} a category",
+            Modifier.weight(1f),
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun ReviewCard(w: WrapStats, onOpen: () -> Unit) {
+    val monthName = w.month.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH)
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("✨", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("$monthName in review", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "${formatRupeesShort(w.spentPaise)} spent · most on ${w.topCategory}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

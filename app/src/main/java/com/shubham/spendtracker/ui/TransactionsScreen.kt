@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -102,7 +105,7 @@ fun TransactionsScreen(
                 RECEIVED -> t.type == TxnType.CREDIT
                 else -> if (filter.startsWith("#")) t.tagList.any { it.equals(filter.drop(1), ignoreCase = true) } else t.category == filter
             }
-            passesFilter && (q.isEmpty() || listOfNotNull(t.merchant, t.category, sourceLabel(t.sourceApp), t.upiRef, t.note, t.tags)
+            passesFilter && (q.isEmpty() || listOfNotNull(t.merchant, payeeName(t.merchant), t.category, sourceLabel(t.sourceApp), t.upiRef, t.note, t.tags)
                 .any { it.contains(q, ignoreCase = true) })
         }
     }
@@ -113,7 +116,10 @@ fun TransactionsScreen(
     val spent = filtered.filter { it.type == TxnType.DEBIT && it.category != Categorizer.SELF }
     val received = filtered.filter { it.type == TxnType.CREDIT && it.category != Categorizer.SELF }
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    var choosingFilter by remember { mutableStateOf(false) }
+
+    // Bottom room for the Add payment button, so it never covers the last payment.
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
         item(key = "search") {
             TextField(
                 value = query,
@@ -145,36 +151,56 @@ fun TransactionsScreen(
             )
         }
         item(key = "filters") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
+            // Spent / Received, plus one button for a category or tag; the choice shows as a chip to clear.
+            val byCategory = filter !in listOf(ALL, SPENT, RECEIVED)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(listOf(ALL, SPENT, RECEIVED) + tagFilters + categories) { f ->
+                listOf(SPENT, RECEIVED).forEach { f ->
                     FilterChip(
                         selected = f == filter,
                         onClick = { filter = if (f == filter) ALL else f },
-                        label = {
-                            Text(
-                                when {
-                                    f in listOf(ALL, SPENT, RECEIVED) || f.startsWith("#") -> f
-                                    else -> "${categoryEmoji(f)} $f"
-                                },
-                            )
-                        },
+                        label = { Text(f) },
                         shape = RoundedCornerShape(50),
                     )
                 }
+                FilterChip(
+                    selected = byCategory,
+                    onClick = { choosingFilter = true },
+                    label = {
+                        Text(
+                            when {
+                                !byCategory -> "Category"
+                                filter.startsWith("#") -> filter
+                                else -> "${categoryEmoji(filter)} $filter"
+                            },
+                            maxLines = 1,
+                        )
+                    },
+                    leadingIcon = { Icon(AppIcons.FilterList, contentDescription = null, Modifier.size(18.dp)) },
+                    trailingIcon = if (byCategory) {
+                        { Icon(Icons.Filled.Close, contentDescription = "Clear filter", Modifier.size(18.dp).clickable { filter = ALL }) }
+                    } else null,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.weight(1f, fill = false),
+                )
             }
         }
         item(key = "summary") {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                SummaryTile("Spent", spent.sumOf { it.amountPaise }, spent.size, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
-                SummaryTile("Received", received.sumOf { it.amountPaise }, received.size, CreditGreen, Modifier.weight(1f))
-            }
+            // One line, so the payments start higher up.
+            val count = filtered.size
+            Text(
+                buildString {
+                    append("Spent ${formatRupeesShort(spent.sumOf { it.amountPaise })}")
+                    append(" · Received ${formatRupeesShort(received.sumOf { it.amountPaise })}")
+                    append(" · $count ${if (count == 1) "payment" else "payments"}")
+                },
+                Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         if (filtered.isEmpty()) {
@@ -241,6 +267,15 @@ fun TransactionsScreen(
 
     txns.find { it.id == detailId }?.let { t ->
         TxnDetailSheet(t, splits, actions, onDismiss = { detailId = null })
+    }
+    if (choosingFilter) {
+        FilterSheet(
+            categories = categories,
+            tags = tagFilters,
+            current = filter,
+            onPick = { filter = it; choosingFilter = false },
+            onDismiss = { choosingFilter = false },
+        )
     }
     if (pickingRange) {
         RangePickerDialog(
@@ -375,17 +410,31 @@ private fun RangePickerDialog(initial: DateFilter.Range?, showMonth: YearMonth?,
     }
 }
 
+/** Categories (most used first) and tags to narrow the list to. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun SummaryTile(label: String, paise: Long, count: Int, color: Color, modifier: Modifier = Modifier) {
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(formatRupeesShort(paise), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = color)
-            Text(
-                "$count ${if (count == 1) "payment" else "payments"}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+private fun FilterSheet(categories: List<String>, tags: List<String>, current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
+            Text("Show only", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(16.dp))
+            Text("Category", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                categories.forEach { c ->
+                    FilterChip(selected = c == current, onClick = { onPick(if (c == current) ALL else c) }, label = { Text("${categoryEmoji(c)} $c") })
+                }
+            }
+            if (tags.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Text("Tag", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    tags.forEach { t ->
+                        FilterChip(selected = t == current, onClick = { onPick(if (t == current) ALL else t) }, label = { Text(t) })
+                    }
+                }
+            }
         }
     }
 }

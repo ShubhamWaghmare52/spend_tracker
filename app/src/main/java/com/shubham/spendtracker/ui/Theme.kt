@@ -138,7 +138,7 @@ fun formatRupees(paise: Long, maskable: Boolean = true): String {
 fun formatRupeesShort(paise: Long, maskable: Boolean = true): String =
     formatRupees(Math.round(paise / 100.0) * 100, maskable)
 
-private val dayFmt = DateTimeFormatter.ofPattern("EEE, d MMM")
+private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM")
 private val timeFmt = DateTimeFormatter.ofPattern("h:mm a")
 
 fun formatDay(ts: Long): String = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).format(dayFmt)
@@ -146,7 +146,7 @@ fun formatDay(ts: Long): String = Instant.ofEpochMilli(ts).atZone(ZoneId.systemD
 private val fullFmt = DateTimeFormatter.ofPattern("EEEE, d MMM yyyy · h:mm a")
 fun formatDateTime(ts: Long): String = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).format(fullFmt)
 
-/** "Today", "Yesterday", or "Tue, 20 Oct". */
+/** "Today", "Yesterday", or "Tue 20 Oct". */
 fun relativeDay(ts: Long): String {
     val d = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).toLocalDate()
     val today = java.time.LocalDate.now()
@@ -158,7 +158,7 @@ fun relativeDay(ts: Long): String {
     }
 }
 
-private val dayYearFmt = DateTimeFormatter.ofPattern("EEE, d MMM yyyy")
+private val dayYearFmt = DateTimeFormatter.ofPattern("EEE d MMM yyyy")
 
 private val categoryEmojis = mapOf(
     "Food" to "🍔", "Groceries" to "🛒", "Shopping" to "🛍️", "Travel" to "🚕", "Fuel" to "⛽",

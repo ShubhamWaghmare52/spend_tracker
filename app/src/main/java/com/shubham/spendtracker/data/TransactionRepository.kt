@@ -163,9 +163,18 @@ class TransactionRepository(private val dao: TransactionDao) {
         }
     }
 
-    suspend fun delete(txn: Transaction) {
+    /** Removes a payment and its splits; returns the splits so [restore] can put both back. */
+    suspend fun delete(txn: Transaction): List<Split> {
+        val splits = dao.splitsFor(txn.id)
         dao.deleteSplitsFor(txn.id)
         dao.delete(txn)
+        return splits
+    }
+
+    /** Undoes [delete]: the payment comes back with its id, so its splits still point at it. */
+    suspend fun restore(txn: Transaction, splits: List<Split>) {
+        dao.insert(txn)
+        if (splits.isNotEmpty()) dao.insertSplits(splits)
     }
 
     /** Money spent since [from], not counting transfers between the user's own accounts. */

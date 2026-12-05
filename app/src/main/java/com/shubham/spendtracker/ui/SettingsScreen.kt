@@ -98,7 +98,7 @@ fun SettingsScreen(
         SettingsGroup("Help") {
             ActionRow(
                 "🐞", "Report a problem",
-                "Opens your email app with the app version and a log of recent captures. No message text is included and merchant names are hidden. You review it before sending.",
+                "Opens your email app with the app version and a log of recent captures. No message text or phone numbers are included and merchant names are hidden. You review it before sending.",
                 onReportProblem,
             )
         }

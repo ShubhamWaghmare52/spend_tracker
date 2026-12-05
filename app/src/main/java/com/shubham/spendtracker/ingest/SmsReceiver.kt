@@ -26,11 +26,11 @@ class SmsReceiver : BroadcastReceiver() {
                     val ts = pieces.first().timestampMillis
                     val parsed = SmsParser.parse(sender, body, ts)
                     if (parsed == null) {
-                        IngestLog.log(app, "SMS from $sender: not a payment (${SmsParser.skipReason(sender, body)})")
+                        IngestLog.log(app, "SMS from ${IngestLog.sender(sender)}: not a payment (${SmsParser.skipReason(sender, body)})")
                         null
                     } else {
                         val saved = app.repository.ingest(parsed)
-                        IngestLog.log(app, "SMS from $sender: ${IngestLog.describe(parsed, saved)}")
+                        IngestLog.log(app, "SMS from ${IngestLog.sender(sender)}: ${IngestLog.describe(parsed, saved)}")
                         saved
                     }
                 }

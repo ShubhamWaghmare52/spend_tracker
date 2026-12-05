@@ -69,7 +69,7 @@ object CrashReporter {
         appendLine(if (crash != null) "Spend Tracker closed unexpectedly." else "Describe the problem here:")
         appendLine()
         appendLine()
-        appendLine("---- Details (no message text; merchant names and refs hidden) ----")
+        appendLine("---- Details (no message text; merchant names, refs and phone numbers hidden) ----")
         appendLine("App: $version")
         appendLine("Phone: ${Build.MANUFACTURER} ${Build.MODEL}")
         appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
@@ -92,5 +92,5 @@ object CrashReporter {
     private val merchant = Regex("""merchant=.*?(?= ref=|$)""")
     private val ref = Regex("""ref=\S+""")
 
-    private fun redact(line: String) = line.replace(merchant, "merchant=•••").replace(ref, "ref=•••")
+    private fun redact(line: String) = IngestLog.maskNumbers(line.replace(merchant, "merchant=•••").replace(ref, "ref=•••"))
 }

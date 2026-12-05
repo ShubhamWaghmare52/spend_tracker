@@ -94,7 +94,7 @@ The app keeps a short log of what it captured (sender, amount, merchant, outcome
 adb shell dumpsys activity service com.shubham.spendtracker/.ingest.PaymentNotificationListener
 ```
 
-Without USB, users tap **Settings → Help → Report a problem**, or **Send report** on the prompt shown after a crash. Either opens their email app with the app version, permission status and recent log (merchant names and refs hidden), addressed to `CrashReporter.REPORT_EMAIL`. The app has no internet permission, so nothing is sent unless the user sends that email.
+Without USB, users tap **Settings → Help → Report a problem**, or **Send report** on the prompt shown after a crash. Either opens their email app with the app version, permission status and recent log (merchant names, refs and phone numbers hidden), addressed to `CrashReporter.REPORT_EMAIL`. The app has no internet permission, so nothing is sent unless the user sends that email.
 
 ## Limitations
 

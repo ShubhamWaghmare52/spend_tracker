@@ -39,6 +39,32 @@ object IngestLog {
         }
     }
 
+    // Bank and service senders are DLT ids ("AX-HDFCBK-S"); a sender made of digits is a person.
+    private val phoneNumber = Regex("""\+?\d{7,15}""")
+    private val loggedNumber = Regex("""(?<=SMS from )\+?\d{7,15}""")
+
+    /** The sender as written to the log: a person's phone number is never stored. */
+    fun sender(address: String): String = if (phoneNumber.matches(address.trim())) "a phone number" else address
+
+    /** Masks the senders' phone numbers in lines written before senders were masked (1.6.3). */
+    fun maskNumbers(line: String): String = line.replace(loggedNumber, "a phone number")
+
+    private var lastRepeatKey: String? = null
+    private var lastRepeatAt = 0L
+
+    /**
+     * True when the same notification was just logged: UPI apps (BHIM) often post one twice within a
+     * second. Only the log skips it; the notification is still read.
+     */
+    fun isRepeat(key: String, now: Long = System.currentTimeMillis()): Boolean = synchronized(this) {
+        val repeat = key == lastRepeatKey && now - lastRepeatAt < REPEAT_MS
+        lastRepeatKey = key
+        lastRepeatAt = now
+        repeat
+    }
+
+    private const val REPEAT_MS = 10_000L
+
     fun error(context: Context, where: String, e: Throwable) {
         Log.e(TAG, where, e)
         log(context, "ERROR $where: ${e::class.java.simpleName}: ${e.message}")

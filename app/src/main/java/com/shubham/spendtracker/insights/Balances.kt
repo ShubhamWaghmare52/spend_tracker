@@ -109,8 +109,29 @@ object Balances {
                 previous = t.timestamp to reading
                 moved = 0L
             }
-            found
+            withoutCancellingPairs(found)
         }.sortedByDescending { it.to }
+    }
+
+    /**
+     * Drops back-to-back gaps that cancel out. The balances either side of them agree with the payments
+     * recorded, so nothing is missing: the reading in the middle was off. BOB reported "AvlBal: Rs371.57"
+     * after a ₹3,300 credit and again 40 seconds later after sending the ₹3,300 on, which read as ₹3,300
+     * missing before the credit and ₹3,300 extra after it.
+     */
+    private fun withoutCancellingPairs(gaps: List<BalanceGap>): List<BalanceGap> {
+        val kept = mutableListOf<BalanceGap>()
+        var i = 0
+        while (i < gaps.size) {
+            val next = gaps.getOrNull(i + 1)
+            if (next != null && next.from == gaps[i].to && abs(gaps[i].amountPaise + next.amountPaise) < TOLERANCE_PAISE) {
+                i += 2
+            } else {
+                kept += gaps[i]
+                i++
+            }
+        }
+        return kept
     }
 
     // Bank figures and our sums can differ by paise (rounded interest, charges); a rupee is noise.

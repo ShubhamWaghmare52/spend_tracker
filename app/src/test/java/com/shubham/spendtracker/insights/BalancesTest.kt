@@ -113,6 +113,19 @@ class BalancesTest {
         assertTrue(Balances.gaps(rows).isEmpty())
     }
 
+    @Test fun aStaleBalanceBetweenTwoAlertsIsNotAGap() {
+        // BOB reported the balance after the onward ₹3,300 already on the credit alert, 40 seconds earlier.
+        val rows = listOf(
+            bob(10, TxnType.DEBIT, 10000, "500.00"),
+            bob(20, TxnType.CREDIT, 330000, "500.00"),
+            bob(21, TxnType.DEBIT, 330000, "500.00"),
+        )
+        assertTrue(Balances.gaps(rows).isEmpty())
+        // A real gap next to them is still shown.
+        val missing = rows + bob(30, TxnType.DEBIT, 10000, "300.00")
+        assertEquals(listOf(-10000L), Balances.gaps(missing).map { it.amountPaise })
+    }
+
     @Test fun paymentWithoutSmsShowsAsGap() {
         // ₹500 → (₹180 paid, no SMS) → +₹300 SMS says ₹620, not ₹800.
         val rows = listOf(bob(10, TxnType.DEBIT, 10000, "500.00"), bob(20, TxnType.CREDIT, 30000, "620.00"))

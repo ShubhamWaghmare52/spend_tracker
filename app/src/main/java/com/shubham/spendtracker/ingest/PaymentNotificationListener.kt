@@ -33,15 +33,16 @@ class PaymentNotificationListener : NotificationListenerService() {
             ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()
 
         val app = spendApp
+        val repeat = IngestLog.isRepeat("${sbn.packageName}\u0000$title\u0000$text")
         app.appScope.launch {
             try {
                 val parsed = NotificationParser.parse(sbn.packageName, title, text, sbn.postTime)
                 if (parsed == null) {
-                    IngestLog.log(app, "Notification from $appName: not a payment (${NotificationParser.skipReason(title, text)})")
+                    if (!repeat) IngestLog.log(app, "Notification from $appName: not a payment (${NotificationParser.skipReason(title, text)})")
                     return@launch
                 }
                 val saved = app.repository.ingest(parsed)
-                IngestLog.log(app, "Notification from $appName: ${IngestLog.describe(parsed, saved)}")
+                if (!repeat || saved != null) IngestLog.log(app, "Notification from $appName: ${IngestLog.describe(parsed, saved)}")
                 Notifier.afterNewPayment(app, listOfNotNull(saved))
             } catch (e: Exception) {
                 IngestLog.error(app, "PaymentNotificationListener", e)

@@ -3,7 +3,7 @@ package com.shubham.spendtracker.parser
 /** Parses Indian bank transaction alerts (UPI, card, netbanking, ATM). */
 object SmsParser {
     private val ignore = Regex(
-        """\b(otp|one time password|verification code|will be debited|will be deducted|will be credited|to be credited|will be refunded|is due|due on|due date|minimum amount|""" +
+        """\b(otp|one time password|verification code|will be (?:auto[- ]?)?debited|will be deducted|will be credited|to be credited|will be refunded|is due|due on|due date|minimum amount|""" +
             """requested|request|collect|failed|declined|unsuccessful|pre-approved|apply now|offer|emi of|""" +
             """has been registered|will be processed|ensure sufficient|penal|voucher|claim|unlock|""" +
             """congrat\w*|lifetime free|get card|beneficiary)\b""",

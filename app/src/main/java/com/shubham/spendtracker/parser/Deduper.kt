@@ -12,7 +12,7 @@ object Deduper {
     // Banks can report one EMI or autopay debit twice, hours apart (HDFC: "UPDATE: INR 3,180.00 debited …
     // ACH D- NORTHSTARFINANCE…" in the morning, "PAYMENT ALERT! INR 3180.00 deducted … UMRN …" at night).
     const val STANDING_WINDOW_MS = 24 * 60 * 60 * 1000L
-    private val standing = Regex("""\b(?:ach|nach|umrn|ecs|e-?mandate|mandate|auto ?pay|si)\b""", RegexOption.IGNORE_CASE)
+    private val standing = Regex("""\b(?:ach|nach|umrn|ecs|e-?mandate|mandate|auto[- ]?pay|si)\b""", RegexOption.IGNORE_CASE)
 
     fun isStandingDebit(type: TxnType, rawText: String) = type == TxnType.DEBIT && standing.containsMatchIn(rawText)
 
@@ -86,6 +86,19 @@ object Deduper {
         val matched = debits.filter { d -> credits.any { it.amountPaise == d.amountPaise } }
         if (matched.isEmpty()) return emptyList()
         return matched + credits.filter { c -> matched.any { it.amountPaise == c.amountPaise } }
+    }
+
+    /** A bank SMS row that a UPI app's notification was merged into ("JD-BOBSMS-S + Google Pay"). */
+    fun isMergedWithApp(row: Transaction) = row.source == TxnSource.SMS && " + " in row.sourceApp
+
+    /**
+     * Whether an SMS re-scan should keep [row] rather than drop and re-read it: it carries a UPI app's
+     * payee name, which the inbox can't give back, and its SMS still reads as the same payment.
+     */
+    fun keepsAppDetails(row: Transaction): Boolean {
+        if (!isMergedWithApp(row)) return false
+        val parsed = SmsParser.parse(row.sourceApp.substringBefore(" + "), row.rawText, row.timestamp) ?: return false
+        return parsed.type == row.type && parsed.amountPaise == row.amountPaise
     }
 
     /** Fills gaps in [old] with details from [new]; keeps the user's category. */

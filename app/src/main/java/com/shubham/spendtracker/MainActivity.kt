@@ -533,7 +533,7 @@ class MainActivity : FragmentActivity() {
         private const val SMS_PROMPT_SKIPPED_MS = 500L
 
         // Bump when the SMS parser improves so existing imports are re-parsed once.
-        private const val PARSER_VERSION = 14
+        private const val PARSER_VERSION = 15
 
         fun hasSms(context: Context) =
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED

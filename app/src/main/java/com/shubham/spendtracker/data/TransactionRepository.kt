@@ -149,9 +149,11 @@ class TransactionRepository(private val dao: TransactionDao) {
      * Drops SMS-derived rows inside the re-import window so an improved parser can re-read them.
      * Older rows (e.g. restored from a backup) are kept, since the inbox scan can't bring them back.
      * So are rows whose category only the row itself remembers; the re-scan merges into those.
+     * So are rows merged with a UPI app's notification whose SMS still reads as the same payment: the inbox
+     * holds only the SMS, so re-reading would lose the app's payee name, and the re-scan merges into them.
      */
     suspend fun clearSmsImports(since: Long) = ingestLock.withLock {
-        dao.deleteAll(dao.smsImportsSince(since).filterNot(::hasPickedCategoryOfItsOwn))
+        dao.deleteAll(dao.smsImportsSince(since).filterNot { hasPickedCategoryOfItsOwn(it) || Deduper.keepsAppDetails(it) })
     }
 
     /**

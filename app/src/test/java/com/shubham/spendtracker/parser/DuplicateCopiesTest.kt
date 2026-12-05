@@ -23,6 +23,17 @@ class DuplicateCopiesTest {
         Transaction(id = id, amountPaise = amount, type = type, merchant = "shop@okbank", accountLast4 = "1234",
             source = source, sourceApp = app, timestamp = at, upiRef = ref, category = category, rawText = text, note = note)
 
+    @Test fun reScanKeepsAPaymentMergedWithAUpiAppAndMergesIntoIt() {
+        val merged = row(1, sent, app = "JX-BOBSMS-S + Google Pay").copy(merchant = "Shop Name")
+        assertTrue(Deduper.keepsAppDetails(merged))
+        val reRead = SmsParser.parse("JX-BOBSMS-S", sms, received)!!
+        assertEquals(merged, Deduper.findDuplicate(reRead, listOf(merged)))
+        assertEquals("Shop Name", Deduper.merge(merged, reRead).merchant)
+        // Plain SMS rows, and merged ones the parser now skips, are still re-read.
+        assertFalse(Deduper.keepsAppDetails(row(2, sent)))
+        assertFalse(Deduper.keepsAppDetails(row(3, sent, text = "Your OTP is 123456 for A/C XXXXXX1234", app = "JX-BOBSMS-S + Google Pay")))
+    }
+
     @Test fun sameSmsReadLiveAndFromInboxIsOnePayment() {
         assertTrue(Deduper.sameRecord(row(1, received), row(2, sent)))
         assertTrue(Deduper.sameRecord(row(1, received, ref = null), row(2, sent, ref = null)))

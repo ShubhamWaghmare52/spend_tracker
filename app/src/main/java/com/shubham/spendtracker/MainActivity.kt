@@ -445,8 +445,10 @@ class MainActivity : FragmentActivity() {
                         },
                         label = "page",
                     ) { (shownPage, shownTab) ->
+                        // Payments splits into list and details when wide, so it may use more of the screen.
+                        val maxContent = if (shownPage == Page.MAIN && shownTab == TAB_PAYMENTS) 1200.dp else 720.dp
                         val m = Modifier.padding(padding).fillMaxSize()
-                            .wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 720.dp)
+                            .wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = maxContent)
                         when {
                             shownPage == Page.SORT -> SortScreen(txns, setCategory, m)
                             shownPage == Page.MAIN && shownTab == TAB_BUDGETS -> BudgetsScreen(

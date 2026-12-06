@@ -1,5 +1,6 @@
 package com.shubham.spendtracker.ui
 
+import androidx.compose.runtime.key
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -135,10 +136,11 @@ fun amountColor(t: Transaction) =
     if (t.type == TxnType.CREDIT) CreditGreen else MaterialTheme.colorScheme.onSurface
 
 @Composable
-fun TxnRow(t: Transaction, onClick: () -> Unit, showDay: Boolean = false) {
+fun TxnRow(t: Transaction, onClick: () -> Unit, showDay: Boolean = false, selected: Boolean = false) {
     Row(
         Modifier
             .fillMaxWidth()
+            .then(if (selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -270,11 +272,6 @@ fun TxnDetailSheet(
     actions: TxnActions,
     onDismiss: () -> Unit,
 ) {
-    var showRaw by remember { mutableStateOf(false) }
-    val credit = txn.type == TxnType.CREDIT
-    val rawMessage = remember { BringIntoViewRequester() }
-    LaunchedEffect(showRaw) { if (showRaw) rawMessage.bringIntoView() }
-
     // Open fully expanded: a half-open sheet snaps back down whenever its content grows
     // (e.g. revealing the original message), which loses the user's scroll position.
     ModalBottomSheet(
@@ -282,8 +279,29 @@ fun TxnDetailSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
+        TxnDetailContent(txn, splits, actions, onDismiss)
+    }
+}
+
+/**
+ * A payment's details: the body of the detail sheet on phones, and the right-hand pane of the
+ * Payments tab on wide screens. [onDismiss] runs after the payment is removed.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+fun TxnDetailContent(
+    txn: Transaction,
+    splits: List<Split>,
+    actions: TxnActions,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) = key(txn.id) {
+    var showRaw by remember { mutableStateOf(false) }
+    val credit = txn.type == TxnType.CREDIT
+    val rawMessage = remember { BringIntoViewRequester() }
+    LaunchedEffect(showRaw) { if (showRaw) rawMessage.bringIntoView() }
         Column(
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .imePadding() // keep the note/tags fields above the keyboard
                 .verticalScroll(rememberScrollState())
@@ -407,7 +425,6 @@ fun TxnDetailSheet(
                 }
             }
         }
-    }
 }
 
 /** Everything the payment detail sheet can change. */

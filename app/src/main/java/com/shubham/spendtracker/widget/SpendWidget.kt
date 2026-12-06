@@ -34,12 +34,26 @@ class SpendWidget : AppWidgetProvider() {
     }
 
     companion object {
-        private const val MINT = 0xFF9BF2CF.toInt()
-        private const val AMBER = 0xFFFFC86B.toInt()
-        private const val CORAL = 0xFFFF8A80.toInt()
+        internal const val MINT = 0xFF9BF2CF.toInt()
+        internal const val AMBER = 0xFFFFC86B.toInt()
+        internal const val CORAL = 0xFFFF8A80.toInt()
 
-        /** Redraws every placed widget. Cheap no-op when none are on the home screen. */
+        internal fun levelColor(level: DailyLimit.Level) = when (level) {
+            DailyLimit.Level.OK -> MINT
+            DailyLimit.Level.NEAR -> AMBER
+            DailyLimit.Level.OVER -> CORAL
+        }
+
+        /** The widget card in the chosen colours. */
+        internal fun background(context: Context) = when (AppSettings.current(context).palette) {
+            AppSettings.Palette.INK -> R.drawable.widget_bg
+            AppSettings.Palette.TEAL -> R.drawable.widget_bg_teal
+            AppSettings.Palette.CHARCOAL -> R.drawable.widget_bg_charcoal
+        }
+
+        /** Redraws every placed widget, both sizes. Cheap no-op when none are on the home screen. */
         suspend fun refresh(context: Context) {
+            SpendWeekWidget.refresh(context)
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, SpendWidget::class.java))
             if (ids.isEmpty()) return
@@ -50,11 +64,7 @@ class SpendWidget : AppWidgetProvider() {
         }
 
         private fun build(context: Context, content: WidgetContent): RemoteViews {
-            val color = when (content.level) {
-                DailyLimit.Level.OK -> MINT
-                DailyLimit.Level.NEAR -> AMBER
-                DailyLimit.Level.OVER -> CORAL
-            }
+            val color = levelColor(content.level)
             val open = PendingIntent.getActivity(
                 context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
             )
@@ -63,14 +73,7 @@ class SpendWidget : AppWidgetProvider() {
                 setTextViewText(R.id.widget_amount, content.amount)
                 setTextViewText(R.id.widget_detail, content.detail)
                 setOnClickPendingIntent(android.R.id.background, open)
-                setInt(
-                    android.R.id.background, "setBackgroundResource",
-                    when (AppSettings.current(context).palette) {
-                        AppSettings.Palette.INK -> R.drawable.widget_bg
-                        AppSettings.Palette.TEAL -> R.drawable.widget_bg_teal
-                        AppSettings.Palette.CHARCOAL -> R.drawable.widget_bg_charcoal
-                    },
-                )
+                setInt(android.R.id.background, "setBackgroundResource", background(context))
             }
         }
 

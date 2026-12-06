@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">Spend Tracker</string>
+    <string name="widget_week_title">This week</string>
+    <string name="widget_week_label">Spent this week</string>
+    <string name="widget_week_description">This week\'s spending, with a bar for each day</string>
     <string name="widget_description">Today\'s spending against your daily limit</string>
 </resources>

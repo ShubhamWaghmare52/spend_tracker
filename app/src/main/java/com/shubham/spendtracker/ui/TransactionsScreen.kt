@@ -3,6 +3,7 @@ package com.shubham.spendtracker.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -81,7 +82,7 @@ fun TransactionsScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ALL) }
-    var detailId by remember { mutableStateOf<Long?>(null) }
+    var detailId by rememberSaveable { mutableStateOf<Long?>(null) }
     var dateCode by rememberSaveable { mutableStateOf(DateFilter.AllTime.encode()) }
     val dateFilter = DateFilter.decode(dateCode)
     var pickingRange by remember { mutableStateOf(false) }
@@ -118,8 +119,12 @@ fun TransactionsScreen(
 
     var choosingFilter by remember { mutableStateOf(false) }
 
+    // Wide screens (an unfolded foldable, a tablet): the list on the left, the open payment on the right.
+    BoxWithConstraints(modifier.fillMaxSize()) {
+    val twoPane = maxWidth >= TwoPaneMinWidth
+    val list = @Composable { listModifier: Modifier ->
     // Bottom room for the Add payment button, so it never covers the last payment.
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+    LazyColumn(listModifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
         item(key = "search") {
             TextField(
                 value = query,
@@ -248,7 +253,7 @@ fun TransactionsScreen(
                 ) {
                     Column(Modifier.padding(vertical = 4.dp)) {
                         list.forEachIndexed { i, t ->
-                            TxnRow(t, onClick = { detailId = t.id })
+                            TxnRow(t, onClick = { detailId = t.id }, selected = twoPane && t.id == detailId)
                             if (i < list.lastIndex) {
                                 HorizontalDivider(
                                     Modifier.padding(start = 70.dp, end = 16.dp),
@@ -262,12 +267,41 @@ fun TransactionsScreen(
         }
     }
 
+    }
+    val open = txns.find { it.id == detailId }
+    if (twoPane) {
+        Row(Modifier.fillMaxSize()) {
+            list(Modifier.weight(1f))
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.weight(1f).fillMaxSize().padding(end = 16.dp, bottom = 16.dp),
+            ) {
+                if (open != null && !LocalAppLocked.current) {
+                    TxnDetailContent(open, splits, actions, onDismiss = { detailId = null }, Modifier.padding(top = 12.dp, bottom = 72.dp))
+                } else {
+                    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            "Pick a payment to see its details",
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        list(Modifier)
+        // On a phone the payment opens in a sheet; folding the screen with one open moves it here.
+        if (open != null && !LocalAppLocked.current) {
+            TxnDetailSheet(open, splits, actions, onDismiss = { detailId = null })
+        }
+    }
+    }
+
     // Sheets and dialogs are separate windows above the lock screen: leave them out while locked.
     if (LocalAppLocked.current) return
 
-    txns.find { it.id == detailId }?.let { t ->
-        TxnDetailSheet(t, splits, actions, onDismiss = { detailId = null })
-    }
     if (choosingFilter) {
         FilterSheet(
             categories = categories,
@@ -292,6 +326,7 @@ fun TransactionsScreen(
 }
 
 private val DateMenuWidth = 200.dp
+private val TwoPaneMinWidth = 640.dp
 
 /**
  * ‹ November 2026 › with a menu on the label: All time, This month, Last month or a custom range.

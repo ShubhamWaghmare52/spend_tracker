@@ -19,6 +19,8 @@ One payment usually produces both an SMS and a notification. They are merged int
 - **Month-end summary**: a notification on the 1st with total spent, the change from the month before, your top category and any budgets you went over.
 - **Upcoming payments**: finds monthly repeats such as EMIs, recharges and subscriptions, and shows when each is next due. It still matches a payee when the bank changes its name.
 - **Home screen widget**: today's spending against your daily limit, shown as a ring that turns amber at 80% and coral when you're over.
+- **This week widget (2×2)**: the week's total with a bar for each day; today's bar turns amber or coral as you near or pass your daily limit.
+- **Foldables and tablets**: on a wide screen the tabs move to a side rail, and Payments shows the list and the open payment side by side.
 - **Sort payments**: works through uncategorised spending merchant by merchant, biggest first. People are detected and suggested as Transfers.
 - **CSV backup**: export to a spreadsheet-friendly file and import it later, skipping payments that are already there.
 - **Split expenses**: split a payment with friends and track who owes you. Their UPI payback is matched by name and amount and ticked off automatically.

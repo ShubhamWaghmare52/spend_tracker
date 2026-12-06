@@ -34,6 +34,9 @@ interface TransactionDao {
     @Delete
     suspend fun delete(txn: Transaction)
 
+    @Query("SELECT * FROM transactions WHERE type = 'DEBIT' AND category != :excluded AND timestamp >= :from")
+    suspend fun debitsSince(from: Long, excluded: String): List<Transaction>
+
     @Query("SELECT COALESCE(SUM(amountPaise), 0) FROM transactions WHERE type = 'DEBIT' AND category != :excluded AND timestamp >= :from")
     suspend fun spentSince(from: Long, excluded: String): Long
 
@@ -87,8 +90,14 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE type = 'DEBIT' AND category != :excluded AND merchant IS NOT NULL")
     suspend fun debitsNotIn(excluded: String): List<Transaction>
 
-    @Query("UPDATE transactions SET category = :category WHERE merchant = :merchant")
-    suspend fun setCategoryForMerchant(merchant: String, category: String)
+    @Query("SELECT * FROM transactions WHERE type = 'DEBIT' AND merchant IS NOT NULL")
+    suspend fun debitsWithMerchant(): List<Transaction>
+
+    @Query("UPDATE transactions SET category = :category WHERE id IN (:ids)")
+    suspend fun setCategoryForIds(ids: List<Long>, category: String)
+
+    @Query("UPDATE transactions SET accountLast4 = COALESCE(accountLast4, :accountLast4), upiRef = COALESCE(upiRef, :upiRef) WHERE id = :id")
+    suspend fun enrichDetails(id: Long, accountLast4: String?, upiRef: String?)
 
     @Query("SELECT category FROM merchant_categories WHERE merchantKey = :key")
     suspend fun merchantCategory(key: String): String?
@@ -108,6 +117,9 @@ interface TransactionDao {
     @Query("DELETE FROM upcoming_debits WHERE dueAt < :before")
     suspend fun deleteUpcomingBefore(before: Long)
 
+    @Query("DELETE FROM upcoming_debits WHERE amountPaise = :amountPaise AND dueAt = :dueAt")
+    suspend fun deleteUpcoming(amountPaise: Long, dueAt: Long)
+
     @Query("SELECT name FROM payee_names WHERE vpa = :vpa")
     suspend fun payeeName(vpa: String): String?
 
@@ -124,7 +136,7 @@ interface TransactionDao {
 
 @Database(
     entities = [Transaction::class, MerchantCategory::class, Split::class, UpcomingDebit::class, PayeeName::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -154,13 +166,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v4: composite index for period/category spend queries. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_type_category_timestamp` ON `transactions` (`type`, `category`, `timestamp`)")
+            }
+        }
+
         const val SPLITS_TABLE = "CREATE TABLE IF NOT EXISTS `splits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
             "`txnId` INTEGER NOT NULL, `person` TEXT NOT NULL, `sharePaise` INTEGER NOT NULL, `settledAt` INTEGER)"
         const val SPLITS_INDEX = "CREATE INDEX IF NOT EXISTS `index_splits_txnId` ON `splits` (`txnId`)"
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "spend.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

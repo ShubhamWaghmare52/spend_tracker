@@ -61,17 +61,20 @@ class SpendWeekWidget : AppWidgetProvider() {
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now(zone)
             val sunday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+            val todayIdx = today.dayOfWeek.value % 7 // Sunday = 0
             val repo = context.spendApp.repository
-            // Spending since the start of each day, then the differences give each day's own total.
-            val since = (0..WeekContent.DAYS).map { i ->
-                val day = sunday.plusDays(i.toLong())
-                if (day.isAfter(today)) 0L else repo.spentSince(day.atStartOfDay(zone).toInstant().toEpochMilli())
+            val sundayStart = sunday.atStartOfDay(zone).toInstant().toEpochMilli()
+            val perDay = LongArray(WeekContent.DAYS)
+            for (t in repo.debitsSince(sundayStart)) {
+                val day = java.time.Instant.ofEpochMilli(t.timestamp).atZone(zone).toLocalDate()
+                val idx = java.time.temporal.ChronoUnit.DAYS.between(sunday, day).toInt()
+                if (idx in 0..todayIdx) perDay[idx] += t.amountPaise
             }
-            val daySpent = (0 until WeekContent.DAYS).map { i -> (since[i] - since[i + 1]).coerceAtLeast(0) }
+            val daySpent = perDay.toList()
             val settings = AppSettings.current(context)
             val content = WeekContent.of(
                 daySpent,
-                today = (today.dayOfWeek.value % 7), // Sunday = 0
+                today = todayIdx,
                 limitPaise = DailyLimit.limit(context).value,
                 appLock = settings.appLock,
                 hideAmounts = settings.hideAmounts,

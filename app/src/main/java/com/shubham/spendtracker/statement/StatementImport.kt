@@ -18,8 +18,16 @@ object StatementImport {
     /** A line to add, with the category the narration settles (cash, interest, own transfers), if any. */
     data class NewRow(val parsed: ParsedTxn, val category: String?)
 
+    /** An existing payment missing its account or UPI ref that the matching statement line fills in. */
+    data class Enrichment(val id: Long, val accountLast4: String?, val upiRef: String?)
+
     /** [bank]: the statement's bank, or the one its already-recorded payments are from when the file didn't say. */
-    data class Plan(val add: List<NewRow>, val alreadyHere: Int, val bank: String?)
+    data class Plan(
+        val add: List<NewRow>,
+        val alreadyHere: Int,
+        val bank: String?,
+        val enrich: List<Enrichment> = emptyList(),
+    )
 
     fun plan(statement: BankStatement, existing: List<Transaction>, zone: ZoneId = ZoneId.systemDefault()): Plan {
         fun dateOf(t: Transaction) = Instant.ofEpochMilli(t.timestamp).atZone(zone).toLocalDate()
@@ -33,6 +41,7 @@ object StatementImport {
 
         // First pass: which lines are already recorded, and by which payment.
         val matchedAt = arrayOfNulls<Long>(statement.lines.size)
+        val matchedHits = arrayOfNulls<Transaction>(statement.lines.size)
         val matched = mutableListOf<Transaction>()
         val firstReadings = statement.lines.map { Narration.read(it, statement.holder, statement.bank) }
         statement.lines.forEachIndexed { i, line ->
@@ -46,6 +55,7 @@ object StatementImport {
             if (hit != null) {
                 used += hit.id
                 matchedAt[i] = hit.timestamp
+                matchedHits[i] = hit
                 matched += hit
             }
         }
@@ -55,6 +65,15 @@ object StatementImport {
             .filter { it.value >= 3 }.maxByOrNull { it.value }?.key
         val filed = statement.copy(bank = bank)
         val readings = if (bank == statement.bank) firstReadings else statement.lines.map { Narration.read(it, statement.holder, bank) }
+
+        val enrich = buildList {
+            matchedHits.forEachIndexed { i, hit ->
+                if (hit == null) return@forEachIndexed
+                val newLast4 = if (hit.accountLast4 == null) filed.last4 else null
+                val newRef = if (hit.upiRef == null) readings[i].upiRef else null
+                if (newLast4 != null || newRef != null) add(Enrichment(hit.id, newLast4, newRef))
+            }
+        }
 
         // Second pass: new lines get a time next to the recorded payments around them on the same day
         // (the statement keeps their order), so balance checks see them where they happened.
@@ -66,7 +85,9 @@ object StatementImport {
             fun sameDay(j: Int) = statement.lines[j].date == line.date && matchedAt[j] != null && matchedAt[j]!! in dayStart..dayEnd
             val before = (i - 1 downTo 0).takeWhile { statement.lines[it].date == line.date }.firstOrNull(::sameDay)
             val after = (i + 1 until statement.lines.size).takeWhile { statement.lines[it].date == line.date }.firstOrNull(::sameDay)
+            val embeddedTime = Narration.timeOf(line.narration)
             val ts = when {
+                embeddedTime != null -> line.date.atTime(embeddedTime).atZone(zone).toInstant().toEpochMilli()
                 before != null -> matchedAt[before]!! + (i - before) * 1000L
                 after != null -> matchedAt[after]!! - (after - i) * 1000L
                 else -> dayStart + 12 * 60 * 60 * 1000L + i * 1000L
@@ -86,7 +107,7 @@ object StatementImport {
                 readings[i].category,
             )
         }
-        return Plan(add, statement.lines.size - add.size, bank)
+        return Plan(add, statement.lines.size - add.size, bank, enrich)
     }
 
     /** The line as the payment's "original message": the statement's own words, without its balance. */

@@ -75,15 +75,19 @@ On Android 13+, a sideloaded APK may show these as *Restricted settings*. To all
 
 ```
 app/src/main/java/com/shubham/spendtracker/
-├── parser/   SmsParser, NotificationParser   → ParsedTxn (amount, type, merchant, account, UPI ref)
-│             Deduper                          → merges SMS + notification, pairs self transfers
-│             Categorizer                      → merchant → category
-├── ingest/   SmsReceiver (live SMS), InboxBackfill (past 90 days),
-│             PaymentNotificationListener (UPI apps), IngestLog, CrashReporter
-├── data/     Room database, TransactionRepository, DailyLimit, Budgets, CsvBackup, Notifier
-├── insights/ RecurringDetector, MonthlySummary (+ WorkManager job for the 1st of the month)
-├── widget/   SpendWidget (home screen widget)
-└── ui/       Jetpack Compose screens: Overview, Payments, Sort, Budgets, detail sheets, motion
+├── parser/    SmsParser, NotificationParser, UpcomingParser → ParsedTxn
+│              Deduper                          → merges SMS + notification, pairs self transfers
+│              Categorizer                      → merchant → category
+├── ingest/    SmsReceiver (live SMS), InboxBackfill (past 90 days),
+│              PaymentNotificationListener (UPI apps), IngestLog, CrashReporter
+├── data/      Room database (v4), TransactionRepository, DailyLimit, LowBalance,
+│              Budgets, CsvBackup, AutoBackup, SplitMatcher, Reminder, Notifier
+├── statement/ StatementParser, StatementImport, SheetReaders, PdfReader (.pdf/.xls/.xlsx/.csv), StatementReminder
+├── insights/  Balances, RecurringDetector, Upcoming, Savings, UnusualPayments,
+│              Wrapped, MonthlySummary (+ WorkManager job for the 1st of the month)
+├── widget/    SpendWidget (daily ring), SpendWeekWidget (2×2 weekly bars)
+└── ui/        Jetpack Compose screens: Overview (+ OverviewViewModel), Payments, Splits,
+               Budgets, Sort, Month in review, Settings, LockScreen, detail sheets, motion
 ```
 
 Parsing, recurring-payment detection, the monthly summary and the CSV format are plain Kotlin with no Android dependencies, and they are covered by unit tests in `app/src/test`. To support a new bank format, add an example message (with the numbers changed) to `ParserTest.kt`, make it pass, and bump `PARSER_VERSION` in `MainActivity` so existing installs re-scan their SMS.
@@ -100,10 +104,10 @@ Without USB, users tap **Settings → Help → Report a problem**, or **Send rep
 
 ## Limitations
 
-- Cash payments aren't tracked.
-- The CSV backup covers payments, categories, notes and tags. Split records aren't included yet.
+- Cash payments aren't tracked automatically (use **Add payment** on the Payments tab to log them by hand).
+- CSV and automatic backups cover payments, categories, notes, tags and splits, and are saved as plain (unencrypted) CSV files.
 - Bank SMS formats change over time, and unusual ones may be missed or misread. Tap a payment and choose **Not a payment — remove** to drop a wrong entry.
-- Transfers between your own accounts are only detected automatically when both sides share a UPI reference. Mark others as **Self transfer** by hand.
+- Transfers between your own accounts are only detected automatically when both sides share a UPI reference (or match a known own VPA). Mark others as **Self transfer** by hand.
 
 ## License
 

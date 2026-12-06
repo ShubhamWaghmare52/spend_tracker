@@ -45,15 +45,17 @@ import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.parser.Categorizer
 import com.shubham.spendtracker.parser.TxnType
 
-private data class MerchantGroup(val merchant: String?, val txns: List<Transaction>) {
+private data class MerchantGroup(val key: String, val merchant: String?, val txns: List<Transaction>) {
     val total = txns.sumOf { it.amountPaise }
-    val key get() = merchant ?: ""
 }
 
 private fun uncategorised(txns: List<Transaction>) =
     txns.filter { it.type == TxnType.DEBIT && it.category == Categorizer.OTHER }
-        .groupBy { it.merchant }
-        .map { (m, list) -> MerchantGroup(m, list) }
+        .groupBy { Categorizer.merchantKey(it.merchant) ?: it.merchant.orEmpty() }
+        .map { (key, list) ->
+            val displayMerchant = list.maxBy { it.timestamp }.merchant
+            MerchantGroup(key, displayMerchant, list)
+        }
         .sortedByDescending { it.total }
 
 /** Spending still in "Other", for the Overview's "Sort" shortcut. */
@@ -73,8 +75,9 @@ fun SortScreen(txns: List<Transaction>, onSetCategory: (Transaction, String) -> 
     val choices = remember { Categorizer.all - listOf(Categorizer.OTHER, Categorizer.INCOME) }
     var picking by remember { mutableStateOf<String?>(null) }
     fun sort(g: MerchantGroup, cat: String) {
-        // A merchant group updates all its payments in one go; unnamed ones go one by one.
-        if (g.merchant != null) onSetCategory(g.txns.first(), cat) else g.txns.forEach { onSetCategory(it, cat) }
+        // A merchant group with a usable key updates all its debits in one go; unnamed ones go one by one.
+        if (Categorizer.merchantKey(g.merchant) != null) onSetCategory(g.txns.first(), cat)
+        else g.txns.forEach { onSetCategory(it, cat) }
     }
     // People are usually transfers: that's the one suggestion worth a single tap.
     val suggested = groups.filter { Categorizer.looksLikePerson(it.merchant) }

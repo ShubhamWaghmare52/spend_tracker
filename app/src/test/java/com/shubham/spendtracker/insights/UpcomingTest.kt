@@ -34,6 +34,9 @@ class UpcomingTest {
         assertEquals(1, Upcoming.pending(listOf(notice()), listOf(debit(199900, due + 1000, "AX-HDFCBK-S")), emptyList(), now).size)
         // Same amount paid to someone else the day the notice came: not the autopay.
         assertEquals(1, Upcoming.pending(listOf(notice(noticeAt = due - 2 * day)), listOf(debit(199900, due - 2 * day + 1000)), emptyList(), now).size)
+        // Same payee paid a day early still clears the notice.
+        val namedDebit = debit(199900, due - day - 1000).copy(merchant = "StreamFlix")
+        assertTrue(Upcoming.pending(listOf(notice(noticeAt = due - 2 * day)), listOf(namedDebit), emptyList(), now).isEmpty())
     }
 
     @Test fun droppedTwoDaysAfterItWasDue() {

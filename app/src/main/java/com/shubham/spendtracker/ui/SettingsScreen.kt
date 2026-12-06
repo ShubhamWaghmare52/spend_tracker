@@ -174,10 +174,10 @@ fun SettingsScreen(
         SettingsGroup("Bank statements") {
             ActionRow(
                 "🧾", "Import a bank statement",
-                if (lastStatementImport > 0) "Last imported: ${relativeDay(lastStatementImport)}" else "Excel or CSV from any bank's net banking",
+                if (lastStatementImport > 0) "Last imported: ${relativeDay(lastStatementImport)}" else "PDF, Excel or CSV from any bank's net banking",
                 onImportStatement,
                 info = "Banks don't send an SMS for UPI payments of ₹500 or less. Import your statement now and then " +
-                    "(net banking or your bank's app → Statement → download as Excel, XLS or CSV; not PDF) and the payments missing here are added. " +
+                    "(net banking or your bank's app → Statement → download as PDF, Excel, XLS or CSV) and the payments missing here are added. " +
                     "Ones already here are skipped. Only the payments are read: not your address, customer ID or full account number.",
             )
         }
@@ -187,7 +187,7 @@ fun SettingsScreen(
                 ActionRow(
                     "💾", "Automatic backup", "Off · tap to choose a folder",
                     onChooseBackupFolder,
-                    info = "Saves your payments and splits as a CSV every week into a folder you choose, such as one Google Drive syncs. The last ${AutoBackup.KEEP} are kept.",
+                    info = "Saves your payments and splits as a plain (unencrypted) CSV every week into a folder you choose, such as one Google Drive syncs. The last ${AutoBackup.KEEP} are kept.",
                 )
             } else {
                 val last = when {

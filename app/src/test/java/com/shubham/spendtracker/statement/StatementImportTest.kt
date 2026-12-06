@@ -88,4 +88,13 @@ class StatementImportTest {
         )
         assertEquals("Self transfer", plan.add.single().category)
     }
+
+    @Test fun matchedNotificationWithoutAccountOrRefIsQueuedForEnrichment() {
+        val gpay = recorded(20000, at(nov1, 13), ref = null, sender = "Google Pay", last4 = null).copy(source = TxnSource.NOTIFICATION)
+        val plan = StatementImport.plan(statement(line(20000, ref = "987654321012")), listOf(gpay), zone)
+        assertTrue(plan.add.isEmpty())
+        assertEquals(1, plan.enrich.size)
+        assertEquals("1234", plan.enrich.single().accountLast4)
+        assertEquals("987654321012", plan.enrich.single().upiRef)
+    }
 }

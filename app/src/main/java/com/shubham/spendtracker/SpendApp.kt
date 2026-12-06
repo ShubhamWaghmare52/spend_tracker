@@ -11,8 +11,10 @@ import com.shubham.spendtracker.insights.MonthlySummaryWorker
 import com.shubham.spendtracker.widget.SpendWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 
 class SpendApp : Application() {
@@ -24,9 +26,11 @@ class SpendApp : Application() {
         CrashReporter.install(this)
         AppSettings.values(this) // loads privacy mode before anything is drawn (widget included)
         MonthlySummaryWorker.schedule(this)
-        // Any payment, category change or limit change redraws the home screen widget.
+        // Any payment, category change or limit change redraws the home screen widget (debounced across batch imports).
+        @OptIn(FlowPreview::class)
         appScope.launch {
             combine(repository.transactions, DailyLimit.limit(this@SpendApp), AppSettings.values(this@SpendApp)) { _, _, _ -> }
+                .debounce(150)
                 .collect { SpendWidget.refresh(this@SpendApp) }
         }
     }

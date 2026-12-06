@@ -17,7 +17,7 @@ object SheetFile {
         if (bytes.size >= 8 && bytes[0] == 0xD0.toByte() && bytes[1] == 0xCF.toByte()) return XlsReader.read(bytes)
         if (bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) return XlsxReader.read(bytes)
         if (bytes.size >= 5 && String(bytes, 0, 5, Charsets.ISO_8859_1) == "%PDF-") {
-            throw NotAStatement("PDF statements can't be read yet. Download it as Excel (XLS/XLSX) or CSV instead.")
+            return PdfReader.read(bytes)
         }
         val text = TextDecoding.decode(bytes)
         return if (Regex("""<\s*table""", RegexOption.IGNORE_CASE).containsMatchIn(text.take(200_000))) HtmlTableReader.read(text)

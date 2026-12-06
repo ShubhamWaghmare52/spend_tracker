@@ -6,7 +6,10 @@ import androidx.room.PrimaryKey
 import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
 
-@Entity(tableName = "transactions", indices = [Index("timestamp"), Index("upiRef")])
+@Entity(
+    tableName = "transactions",
+    indices = [Index("timestamp"), Index("upiRef"), Index("type", "category", "timestamp")],
+)
 data class Transaction(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val amountPaise: Long,

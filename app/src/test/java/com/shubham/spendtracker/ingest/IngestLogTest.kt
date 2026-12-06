@@ -25,6 +25,8 @@ class IngestLogTest {
         assertFalse(IngestLog.isRepeat("bhim|Win|₹50", now = 1_000))
         assertTrue(IngestLog.isRepeat("bhim|Win|₹50", now = 1_400))
         assertFalse(IngestLog.isRepeat("bhim|Other", now = 1_500))
+        // Interleaved notifications don't reset each other's repeat window.
+        assertTrue(IngestLog.isRepeat("bhim|Win|₹50", now = 1_600))
         assertFalse(IngestLog.isRepeat("bhim|Other", now = 60_000))
     }
 

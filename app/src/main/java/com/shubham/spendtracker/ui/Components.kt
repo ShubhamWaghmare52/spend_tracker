@@ -408,7 +408,11 @@ fun TxnDetailContent(
 
             if (txn.type == TxnType.DEBIT) {
                 Spacer(Modifier.height(24.dp))
-                SplitSection(txn, splits.filter { it.txnId == txn.id }, actions)
+                val knownFriends = remember(splits) {
+                    splits.groupingBy { it.person.trim() }.eachCount().entries
+                        .sortedByDescending { it.value }.map { it.key }.take(8)
+                }
+                SplitSection(txn, splits.filter { it.txnId == txn.id }, knownFriends, actions)
             }
 
             Spacer(Modifier.height(16.dp))
@@ -432,7 +436,7 @@ class TxnActions(
     val setCategory: (Transaction, String) -> Unit,
     val delete: (Transaction) -> Unit,
     val saveNote: (Transaction, String?, String?) -> Unit,
-    val split: (Transaction, List<String>) -> Unit,
+    val split: (Transaction, List<String>, Boolean) -> Unit,
     val removeSplits: (Transaction) -> Unit,
     val setSettled: (Split, Boolean) -> Unit,
     val addPayment: (ManualPayment) -> Unit,
@@ -481,7 +485,7 @@ private fun NoteAndTags(txn: Transaction, actions: TxnActions) {
 }
 
 @Composable
-private fun SplitSection(txn: Transaction, splits: List<Split>, actions: TxnActions) {
+private fun SplitSection(txn: Transaction, splits: List<Split>, knownFriends: List<String>, actions: TxnActions) {
     var asking by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         if (splits.isEmpty()) {
@@ -521,24 +525,45 @@ private fun SplitSection(txn: Transaction, splits: List<Split>, actions: TxnActi
     }
     if (asking) {
         SplitDialog(
-            txn, splits.map { it.person },
+            txn, splits, knownFriends,
             onDismiss = { asking = false },
-            onSave = { people -> if (people.isEmpty()) actions.removeSplits(txn) else actions.split(txn, people); asking = false },
+            onSave = { people, includeSelf ->
+                if (people.isEmpty()) actions.removeSplits(txn) else actions.split(txn, people, includeSelf)
+                asking = false
+            },
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SplitDialog(txn: Transaction, current: List<String>, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
-    var names by remember { mutableStateOf(current.joinToString(", ")) }
+private fun SplitDialog(
+    txn: Transaction,
+    current: List<Split>,
+    knownFriends: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (List<String>, Boolean) -> Unit,
+) {
+    val currentNames = remember(current) { current.map { it.person } }
+    // Infer whether the existing split excluded the user (their shares add up to ~the whole payment).
+    val initiallyIncludesSelf = remember(current, txn.amountPaise) {
+        current.isEmpty() || current.sumOf { it.sharePaise } < txn.amountPaise - current.size
+    }
+    var names by remember { mutableStateOf(currentNames.joinToString(", ")) }
+    var includeSelf by remember { mutableStateOf(initiallyIncludesSelf) }
     val people = names.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
-    val share = if (people.isEmpty()) 0 else txn.amountPaise / (people.size + 1)
+    val divisor = if (includeSelf) people.size + 1 else people.size.coerceAtLeast(1)
+    val share = if (people.isEmpty()) 0 else txn.amountPaise / divisor
+    val otherFriends = knownFriends.filter { f -> people.none { it.equals(f, ignoreCase = true) } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Split ${formatRupees(txn.amountPaise)}") },
         text = {
             Column {
-                Text("Split equally between you and:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (includeSelf) "Split equally between you and:" else "Split equally between (excluding you):",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = names,
@@ -547,15 +572,40 @@ private fun SplitDialog(txn: Transaction, current: List<String>, onDismiss: () -
                     supportingText = { Text("Names, separated by commas") },
                     singleLine = true,
                 )
+                if (otherFriends.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        otherFriends.forEach { friend ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { names = (people + friend).joinToString(", ") },
+                                label = { Text("+ $friend") },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth().clickable { includeSelf = !includeSelf },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = includeSelf, onCheckedChange = { includeSelf = it })
+                    Text("Include my share", style = MaterialTheme.typography.bodyMedium)
+                }
                 if (people.isNotEmpty()) {
+                    val tail = if (includeSelf) " · your share ${formatRupees(txn.amountPaise - share * people.size)}" else " · paid on their behalf"
                     Text(
-                        "${formatRupees(share)} each from ${people.size} ${if (people.size == 1) "person" else "people"} · your share ${formatRupees(txn.amountPaise - share * people.size)}",
+                        "${formatRupees(share)} each from ${people.size} ${if (people.size == 1) "person" else "people"}$tail",
                         fontWeight = FontWeight.Medium,
                     )
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(people) }, enabled = people.isNotEmpty() || current.isNotEmpty()) { Text(if (people.isEmpty()) "Remove split" else "Save") } },
+        confirmButton = {
+            TextButton(onClick = { onSave(people, includeSelf) }, enabled = people.isNotEmpty() || current.isNotEmpty()) {
+                Text(if (people.isEmpty()) "Remove split" else "Save")
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

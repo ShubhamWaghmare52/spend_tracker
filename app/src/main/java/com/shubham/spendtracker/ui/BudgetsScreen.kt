@@ -54,11 +54,14 @@ fun BudgetsScreen(
     budgets: Map<String, Long>,
     onSetBudget: (String, Long) -> Unit,
     modifier: Modifier = Modifier,
+    today: java.time.LocalDate = java.time.LocalDate.now(),
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
-    val monthStart = Budgets.startOfMonth()
-    val spentByCat = remember(txns) {
+    val monthStart = remember(today) {
+        today.withDayOfMonth(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+    val spentByCat = remember(txns, monthStart) {
         txns.filter { it.timestamp >= monthStart && it.type == TxnType.DEBIT && it.category != Categorizer.SELF }
             .groupBy { it.category }.mapValues { (_, v) -> v.sumOf { it.amountPaise } }
     }

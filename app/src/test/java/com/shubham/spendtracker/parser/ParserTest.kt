@@ -203,6 +203,13 @@ class NotificationParserTest {
         assertEquals("Uber India", t.merchant)
     }
 
+    @Test fun newHdfcAppSupported() {
+        val t = NotificationParser.parse("com.hdfcbank.android.now", "Paid ₹250 to Swiggy", null, 1L)!!
+        assertEquals("HDFC Bank", t.sourceApp)
+        assertEquals(25000L, t.amountPaise)
+        assertEquals("Swiggy", t.merchant)
+    }
+
     @Test fun receivedMoney() {
         val t = NotificationParser.parse(gpay, "Rahul Sharma sent you ₹500", "Tap to view", 1L)!!
         assertEquals(TxnType.CREDIT, t.type)
@@ -403,6 +410,7 @@ class DedupeAndCategoryTest {
         assertEquals("Subscriptions", Categorizer.categorize(TxnType.DEBIT, "ANTHROPIC* CLAUDE SUB", ""))
         assertEquals("Subscriptions", Categorizer.categorize(TxnType.DEBIT, "GOOGLE PLAY", ""))
         assertEquals("Entertainment", Categorizer.categorize(TxnType.DEBIT, "NETFLIX.COM", ""))
+        assertEquals("Shopping", Categorizer.categorize(TxnType.DEBIT, "mrdiy.42916221@hdfcbank", ""))
         // Short keys stay whole words: "emi" must not match a name like "EMILY".
         assertEquals("Transfers", Categorizer.categorize(TxnType.DEBIT, "EMILY ROSE DSOUZA", ""))
     }

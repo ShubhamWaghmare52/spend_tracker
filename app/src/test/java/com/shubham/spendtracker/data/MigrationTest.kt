@@ -34,13 +34,25 @@ class MigrationTest {
             )
             db.execSQL("INSERT INTO splits (txnId, person, sharePaise, settledAt) VALUES (1, 'Rahul', 12500, NULL)")
         }
-        helper.runMigrationsAndValidate(name, 3, true, AppDatabase.MIGRATION_2_3).close()
+        helper.runMigrationsAndValidate(name, 4, true, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4).close()
+        assertSurvives()
+    }
+
+    @Test fun fromVersion3() {
+        helper.createDatabase(name, 3).use { db ->
+            db.execSQL(
+                "INSERT INTO transactions (id, amountPaise, type, merchant, accountLast4, source, sourceApp, timestamp, upiRef, category, rawText, note, tags) " +
+                    "VALUES (1, 25000, 'DEBIT', 'Swiggy', '1234', 'SMS', 'AD-HDFCBK-S', 1760000000000, NULL, 'Food', 'Sent Rs.250', 'lunch', 'Work')",
+            )
+            db.execSQL("INSERT INTO splits (txnId, person, sharePaise, settledAt) VALUES (1, 'Rahul', 12500, NULL)")
+        }
+        helper.runMigrationsAndValidate(name, 4, true, AppDatabase.MIGRATION_3_4).close()
         assertSurvives()
     }
 
     private fun assertSurvives() = runBlocking {
         val db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_2_3)
+            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
             .allowMainThreadQueries()
             .build()
         try {

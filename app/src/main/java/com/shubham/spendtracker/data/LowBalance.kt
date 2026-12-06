@@ -45,12 +45,12 @@ object LowBalance {
         return announce to (alerted.intersect(stillLow) + announce.map { it.key })
     }
 
-    /** Called after a new payment is recorded. */
-    suspend fun checkAndNotify(context: Context) {
+    /** Called after a new payment is recorded. Reuses [history] when already loaded. */
+    suspend fun checkAndNotify(context: Context, history: List<Transaction>? = null) {
         val threshold = threshold(context).value
         if (threshold <= 0) return
         val p = prefs(context)
-        val balances = Balances.latest(context.spendApp.repository.allOnce())
+        val balances = Balances.latest(history ?: context.spendApp.repository.allOnce())
         val (announce, alerted) = due(balances, threshold, p.getStringSet(KEY_ALERTED, emptySet()).orEmpty(), System.currentTimeMillis())
         p.edit().putStringSet(KEY_ALERTED, alerted).apply()
         announce.forEach { b ->

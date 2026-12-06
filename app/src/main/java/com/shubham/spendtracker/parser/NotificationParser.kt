@@ -14,6 +14,7 @@ object NotificationParser {
         "com.freecharge.android" to "Freecharge",
         "com.csam.icici.bank.imobile" to "iMobile",
         "com.snapwork.hdfc" to "HDFC Bank",
+        "com.hdfcbank.android.now" to "HDFC Bank",
         "com.sbi.lotusintouch" to "YONO SBI",
         "com.axis.mobile" to "Axis Mobile",
         "com.msf.kbank.mobile" to "Kotak",

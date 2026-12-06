@@ -13,6 +13,8 @@ import com.shubham.spendtracker.insights.RecurringPayment
 import com.shubham.spendtracker.insights.Savings
 import com.shubham.spendtracker.insights.Upcoming
 import com.shubham.spendtracker.insights.UpcomingPayment
+import com.shubham.spendtracker.insights.WrapStats
+import com.shubham.spendtracker.insights.Wrapped
 import com.shubham.spendtracker.spendApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -29,11 +31,13 @@ import java.time.YearMonth
 
 /** The Overview's heavier sums, worked out off the main thread whenever payments change (or the day does). */
 data class OverviewInsights(
+    val today: LocalDate = LocalDate.now(),
     val balances: List<AccountBalance> = emptyList(),
     val upcoming: List<UpcomingPayment> = emptyList(),
     val gaps: List<BalanceGap> = emptyList(),
     val savings: List<MonthFlow> = emptyList(),
     val recurring: List<RecurringPayment> = emptyList(),
+    val review: WrapStats? = null,
     val unsorted: Int = 0,
 )
 
@@ -54,11 +58,13 @@ class OverviewViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         val balances = Balances.latest(txns)
         OverviewInsights(
+            today = day,
             balances = balances,
             upcoming = Upcoming.pending(notices, txns, balances, now),
             gaps = Balances.gaps(txns, since = now - 30L * 24 * 60 * 60 * 1000).filter { g -> dismissed.none(g::sameAs) }.take(3),
             savings = Savings.lastMonths(txns, YearMonth.from(day)),
             recurring = RecurringDetector.detect(txns, day),
+            review = Wrapped.compute(txns, Wrapped.monthFor(day)),
             unsorted = uncategorisedCount(txns),
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OverviewInsights())

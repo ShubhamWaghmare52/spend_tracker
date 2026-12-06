@@ -63,9 +63,11 @@ object Notifier {
     suspend fun afterNewPayment(context: Context, added: List<Transaction>) {
         DailyLimit.checkAndNotify(context)
         Budgets.checkAndNotify(context)
-        LowBalance.checkAndNotify(context)
-        if (added.isNotEmpty() && AppSettings.current(context).unusualAlerts) {
-            val history = context.spendApp.repository.allOnce()
+        val checkUnusual = added.isNotEmpty() && AppSettings.current(context).unusualAlerts
+        val checkLow = LowBalance.threshold(context).value > 0
+        val history = if (checkUnusual || checkLow) context.spendApp.repository.allOnce() else null
+        if (checkLow) LowBalance.checkAndNotify(context, history)
+        if (checkUnusual && history != null) {
             added.forEach { t -> UnusualPayments.check(t, history)?.let { notifyUnusual(context, t, it) } }
         }
     }

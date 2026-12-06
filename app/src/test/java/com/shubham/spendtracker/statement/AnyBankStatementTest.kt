@@ -140,9 +140,11 @@ class AnyBankStatementTest {
         assertEquals("RAVI SHARMA", Narration.read(s.lines.single(), null, s.bank).payee)
     }
 
-    @Test fun pdfsAreTurnedAwayWithAWayForward() {
-        val e = assertThrows(NotAStatement::class.java) { SheetFile.read("%PDF-1.7 ...".toByteArray()) }
-        assertEquals(true, e.message!!.contains("Excel"))
+    @Test fun encryptedOrImageOnlyPdfsExplainWhyTheyCantBeRead() {
+        val empty = assertThrows(NotAStatement::class.java) { SheetFile.read("%PDF-1.7 ...".toByteArray()) }
+        assertEquals(true, empty.message!!.contains("scanned", ignoreCase = true))
+        val locked = assertThrows(NotAStatement::class.java) { SheetFile.read("%PDF-1.7\n1 0 obj << /Encrypt 2 0 R >> endobj".toByteArray()) }
+        assertEquals(true, locked.message!!.contains("password", ignoreCase = true))
     }
 
     @Test fun theBankComesFromTheIfscTheNameOrTheFileName() {

@@ -82,6 +82,8 @@ fun TransactionsScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ALL) }
+    var accountFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var sortByAmount by rememberSaveable { mutableStateOf(false) }
     var detailId by rememberSaveable { mutableStateOf<Long?>(null) }
     var dateCode by rememberSaveable { mutableStateOf(DateFilter.AllTime.encode()) }
     val dateFilter = DateFilter.decode(dateCode)
@@ -93,26 +95,44 @@ fun TransactionsScreen(
     val categories = remember(txns) {
         txns.groupingBy { it.category }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
     }
+    val accounts = remember(txns) {
+        txns.mapNotNull { t -> t.accountLast4?.let { last4 -> bankName(t.sourceApp)?.let { "$it ••$last4" } ?: "••$last4" } }
+            .distinct().sorted()
+    }
     // Tag filters are stored as "#tag" so they can't clash with a category name.
     val tagFilters = remember(txns) { txns.flatMap { it.tagList }.distinctBy { it.lowercase() }.sorted().map { "#$it" } }
-    val filtered = remember(txns, query, filter, dateCode) {
+    val filtered = remember(txns, query, filter, accountFilter, sortByAmount, dateCode) {
         val q = query.trim()
+        val hasDigits = q.any(Char::isDigit)
         val window = dateFilter.window()
-        txns.filter { t ->
+        val list = txns.filter { t ->
             if (window != null && t.timestamp !in window) return@filter false
+            if (accountFilter != null) {
+                val acct = t.accountLast4?.let { last4 -> bankName(t.sourceApp)?.let { "$it ••$last4" } ?: "••$last4" }
+                if (acct != accountFilter) return@filter false
+            }
             val passesFilter = when (filter) {
                 ALL -> true
                 SPENT -> t.type == TxnType.DEBIT
                 RECEIVED -> t.type == TxnType.CREDIT
                 else -> if (filter.startsWith("#")) t.tagList.any { it.equals(filter.drop(1), ignoreCase = true) } else t.category == filter
             }
-            passesFilter && (q.isEmpty() || listOfNotNull(t.merchant, payeeName(t.merchant), t.category, sourceLabel(t.sourceApp), t.upiRef, t.note, t.tags)
-                .any { it.contains(q, ignoreCase = true) })
+            if (!passesFilter) return@filter false
+            if (q.isEmpty()) return@filter true
+            val textMatch = listOfNotNull(t.merchant, payeeName(t.merchant), t.category, sourceLabel(t.sourceApp), t.upiRef, t.note, t.tags, t.accountLast4)
+                .any { it.contains(q, ignoreCase = true) }
+            val amountMatch = hasDigits && (
+                (t.amountPaise / 100).toString().contains(q.filter(Char::isDigit).ifEmpty { "\u0000" }) ||
+                    formatRupees(t.amountPaise, maskable = false).contains(q, ignoreCase = true)
+                )
+            textMatch || amountMatch
         }
+        if (sortByAmount) list.sortedByDescending { it.amountPaise } else list
     }
     // Grouped by the actual date (not its label), so the same day in different years stays apart.
-    val grouped = remember(filtered) {
-        filtered.groupBy { java.time.Instant.ofEpochMilli(it.timestamp).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
+    val grouped = remember(filtered, sortByAmount) {
+        if (sortByAmount) emptyMap()
+        else filtered.groupBy { java.time.Instant.ofEpochMilli(it.timestamp).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
     }
     val spent = filtered.filter { it.type == TxnType.DEBIT && it.category != Categorizer.SELF }
     val received = filtered.filter { it.type == TxnType.CREDIT && it.category != Categorizer.SELF }
@@ -129,7 +149,7 @@ fun TransactionsScreen(
             TextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search merchant, note, tag, bank or ref") },
+                placeholder = { Text("Search merchant, amount, tag, ref or account") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -156,8 +176,14 @@ fun TransactionsScreen(
             )
         }
         item(key = "filters") {
-            // Spent / Received, plus one button for a category or tag; the choice shows as a chip to clear.
+            // Spent / Received, plus one button for category, tag, account or sort; active extras show on the chip.
             val byCategory = filter !in listOf(ALL, SPENT, RECEIVED)
+            val hasExtras = byCategory || accountFilter != null || sortByAmount
+            val filterLabel = buildList {
+                if (byCategory) add(if (filter.startsWith("#")) filter else "${categoryEmoji(filter)} $filter")
+                accountFilter?.let { add(it) }
+                if (sortByAmount) add("Largest")
+            }.joinToString(" · ").ifEmpty { "Filters" }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -172,21 +198,22 @@ fun TransactionsScreen(
                     )
                 }
                 FilterChip(
-                    selected = byCategory,
+                    selected = hasExtras,
                     onClick = { choosingFilter = true },
-                    label = {
-                        Text(
-                            when {
-                                !byCategory -> "Category"
-                                filter.startsWith("#") -> filter
-                                else -> "${categoryEmoji(filter)} $filter"
-                            },
-                            maxLines = 1,
-                        )
-                    },
+                    label = { Text(filterLabel, maxLines = 1) },
                     leadingIcon = { Icon(AppIcons.FilterList, contentDescription = null, Modifier.size(18.dp)) },
-                    trailingIcon = if (byCategory) {
-                        { Icon(Icons.Filled.Close, contentDescription = "Clear filter", Modifier.size(18.dp).clickable { filter = ALL }) }
+                    trailingIcon = if (hasExtras) {
+                        {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Clear filters",
+                                Modifier.size(18.dp).clickable {
+                                    if (byCategory) filter = ALL
+                                    accountFilter = null
+                                    sortByAmount = false
+                                },
+                            )
+                        }
                     } else null,
                     shape = RoundedCornerShape(50),
                     modifier = Modifier.weight(1f, fill = false),
@@ -223,6 +250,28 @@ fun TransactionsScreen(
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+
+        if (sortByAmount && filtered.isNotEmpty()) {
+            item(key = "sortedByAmount") {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Column(Modifier.padding(vertical = 4.dp)) {
+                        filtered.forEachIndexed { i, t ->
+                            TxnRow(t, onClick = { detailId = t.id }, showDay = true, selected = twoPane && t.id == detailId)
+                            if (i < filtered.lastIndex) {
+                                HorizontalDivider(
+                                    Modifier.padding(start = 70.dp, end = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -306,8 +355,13 @@ fun TransactionsScreen(
         FilterSheet(
             categories = categories,
             tags = tagFilters,
+            accounts = accounts,
             current = filter,
+            currentAccount = accountFilter,
+            sortByAmount = sortByAmount,
             onPick = { filter = it; choosingFilter = false },
+            onPickAccount = { accountFilter = it; choosingFilter = false },
+            onToggleSort = { sortByAmount = !sortByAmount; choosingFilter = false },
             onDismiss = { choosingFilter = false },
         )
     }
@@ -445,13 +499,41 @@ private fun RangePickerDialog(initial: DateFilter.Range?, showMonth: YearMonth?,
     }
 }
 
-/** Categories (most used first) and tags to narrow the list to. */
+/** Categories (most used first), tags, accounts and sort order to narrow the list to. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun FilterSheet(categories: List<String>, tags: List<String>, current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+private fun FilterSheet(
+    categories: List<String>,
+    tags: List<String>,
+    accounts: List<String>,
+    current: String,
+    currentAccount: String?,
+    sortByAmount: Boolean,
+    onPick: (String) -> Unit,
+    onPickAccount: (String?) -> Unit,
+    onToggleSort: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
             Text("Show only", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(16.dp))
+            Text("Sort", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(selected = !sortByAmount, onClick = { if (sortByAmount) onToggleSort() else onDismiss() }, label = { Text("Newest first") })
+                FilterChip(selected = sortByAmount, onClick = { if (!sortByAmount) onToggleSort() else onDismiss() }, label = { Text("Largest first") })
+            }
+            if (accounts.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Text("Account", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    accounts.forEach { a ->
+                        FilterChip(selected = a == currentAccount, onClick = { onPickAccount(if (a == currentAccount) null else a) }, label = { Text(a) })
+                    }
+                }
+            }
             Spacer(Modifier.height(16.dp))
             Text("Category", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))

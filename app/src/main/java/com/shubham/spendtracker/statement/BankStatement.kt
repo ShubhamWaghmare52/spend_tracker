@@ -58,10 +58,18 @@ object StatementParser {
 
     fun parse(sheet: XlsSheet, fileName: String? = null): BankStatement {
         val (headerRow, cols) = findHeader(sheet) ?: throw NotAStatement(
-            "Couldn't find the list of payments in this file. Download the statement from net banking as Excel or CSV.",
+            "Couldn't find the list of payments in this file. Download the statement from net banking as Excel, CSV or PDF.",
         )
-        // Each header row read as one line, since labels and values often sit in separate cells.
-        val headerTexts = (0 until headerRow).map { r -> rowTexts(sheet, r).joinToString("  ") }.filter { it.isNotBlank() }
+        // Each header row read as one line, plus vertical label/value pairs (PDF boxes put values below labels).
+        val rowHeaderTexts = (0 until headerRow).map { r -> rowTexts(sheet, r).joinToString("  ") }.filter { it.isNotBlank() }
+        val verticalHeaderTexts = (0 until headerRow - 1).flatMap { r ->
+            (sheet.rows[r]?.keys ?: emptySet()).mapNotNull { c ->
+                val label = sheet.text(r, c)?.trim()
+                val value = sheet.text(r + 1, c)?.trim()
+                if (!label.isNullOrBlank() && !value.isNullOrBlank()) "$label $value" else null
+            }
+        }
+        val headerTexts = rowHeaderTexts + verticalHeaderTexts
         val bank = BankNames.find(headerTexts, fileName)
         val last4 = headerTexts.firstNotNullOfOrNull { accountNo.find(it)?.groupValues?.get(1)?.filter(Char::isDigit)?.takeIf { d -> d.length >= 4 }?.takeLast(4) }
         val holder = holderName(sheet, headerRow)
@@ -75,13 +83,15 @@ object StatementParser {
             val cells = sheet.rows[r] ?: continue
             val first = sheet.text(r, cells.keys.min())?.trim().orEmpty()
             if (raws.isNotEmpty() && tableEnd.containsMatchIn(first)) break
+            val rowJoined = rowTexts(sheet, r).joinToString(" ")
+            if (pageChrome.containsMatchIn(rowJoined)) continue
             val date = Dates.parse(cells[dateCol], dayFirst)
             if (date == null) {
                 // A narration wrapped onto the next row, with nothing else on it.
                 val narrationCol = cols[Role.NARRATION]
                 if (raws.isNotEmpty() && r == lastUsed + 1 && narrationCol != null && cells.keys.all { it == narrationCol || it == cols[Role.REF] }) {
                     val more = sheet.text(r, narrationCol)?.trim().orEmpty()
-                    if (more.isNotEmpty()) raws[raws.lastIndex] = raws.last().copy(narration = (raws.last().narration + " " + more).trim())
+                    if (more.isNotEmpty()) raws[raws.lastIndex] = raws.last().copy(narration = PdfReader.joinWrapped(raws.last().narration, more))
                     lastUsed = r
                 }
                 continue
@@ -128,6 +138,9 @@ object StatementParser {
     private val title = Regex("""^(?:MR|MRS|MS|MISS|DR|M/S|SHRI|SMT|KUM)\.?\s+""", RegexOption.IGNORE_CASE)
     private val nameLabel = Regex("""^(?:account\s*holder(?:'?s)?\s*name|account\s*holder|account\s*name|a/c\s*name|customer\s*name|name)\s*[:\-]?\s*(.*)$""", RegexOption.IGNORE_CASE)
     private val tableEnd = Regex("""^\*{3,}|statement\s+summary|^opening\s+balance|^closing\s+balance|^total\b|^grand\s+total|end\s+of\s+statement""", RegexOption.IGNORE_CASE)
+    private val pageChrome = Regex("""\bpage\s+\d+\s+of\s+\d+\b|computer[- ]generated\s+statement|\btransaction\s+date\b.*\bbalance\b""", RegexOption.IGNORE_CASE)
+
+    private val fieldLabelWords = Regex("""\b(?:number|type|date|branch|address|ifsc|micr|nominee|scheme|account|holder|details|mobile|email|ckyc|helpline|code|flag)\b""", RegexOption.IGNORE_CASE)
 
     private fun holderName(sheet: XlsSheet, headerRow: Int): String? {
         for (r in 0 until headerRow) {
@@ -135,8 +148,10 @@ object StatementParser {
             for ((k, c) in cols.withIndex()) {
                 val t = sheet.text(r, c)?.trim() ?: continue
                 nameLabel.find(t)?.let { m ->
-                    val v = m.groupValues[1].ifBlank { cols.getOrNull(k + 1)?.let { sheet.text(r, it)?.trim() } }
-                    tidyName(v)?.let { return it }
+                    val inline = m.groupValues[1].trim().ifBlank { null }
+                    val below = sheet.text(r + 1, c)?.trim()?.takeIf { !fieldLabelWords.containsMatchIn(it) }
+                    val right = cols.getOrNull(k + 1)?.let { sheet.text(r, it)?.trim() }?.takeIf { !fieldLabelWords.containsMatchIn(it) }
+                    tidyName(inline ?: below ?: right)?.let { return it }
                 }
             }
         }
@@ -147,7 +162,8 @@ object StatementParser {
     }
 
     private fun tidyName(v: String?): String? =
-        v?.replace(title, "")?.replace(Regex("""\s+"""), " ")?.trim()?.takeIf { it.length in 3..60 && it.count(Char::isLetter) >= 3 && it.none(Char::isDigit) }
+        v?.replace(title, "")?.replace(Regex("""\s+"""), " ")?.trim()
+            ?.takeIf { it.length in 3..60 && it.count(Char::isLetter) >= 3 && it.none(Char::isDigit) && !fieldLabelWords.containsMatchIn(it) }
 
     private fun findHeader(sheet: XlsSheet): Pair<Int, Columns>? {
         var best: Pair<Int, Columns>? = null
@@ -317,22 +333,31 @@ object Narration {
 
     private val twelveDigits = Regex("""^\d{12}$""")
     private val twelveInside = Regex("""(?<!\d)\d{12}(?!\d)""")
+    private val timeInNarration = Regex("""\b([01]\d|2[0-3]):([0-5]\d):([0-5]\d)\b""")
     private val posTime = Regex("""\d{2}:\d{2}:\d{2}\s+(.+)$""")
-    private val charges = Regex("""INSTAALERTCHG|INSCHG|ANNUAL FEE|\bCHG\b|\bCHRG|CHARGES|SMS ALERT|\bAMC\b|MIN BAL""", RegexOption.IGNORE_CASE)
+    private val charges = Regex("""INSTAALERTCHG|INSCHG|ANNUAL\s*FEE|DCCHG|SMS_CHARGES|\bCHG\b|\bCHRG|CHARGES|SMS ALERT|\bAMC\b|MIN BAL""", RegexOption.IGNORE_CASE)
     private val atm = Regex("""^(?:ATW-|NWD-|EAW-|ATM\b|ATM/|CASH WDL|CASH WITHDRAWAL|ATM WDL|CWDR)|\bATM WDL\b|\bATM CASH\b|/ATM/""", RegexOption.IGNORE_CASE)
-    private val cashDeposit = Regex("""^(?:CASH DEPOSIT|CASH DEP\b|BY CASH|CDM\b|CASH-?DEP)""", RegexOption.IGNORE_CASE)
+    private val cashDeposit = Regex("""^(?:CASH DEPOSIT|CASH DEP\b|BY CASH|CDM\b|CASH-?DEP|BNA/CDAR\b)""", RegexOption.IGNORE_CASE)
     private val interest = Regex("""^(?:INTEREST PAID|INT\.?\s?PD|INTEREST CREDIT|CREDIT INTEREST|SB INT|INT\.CR|INTEREST)|\bINT\.?\s?PD\b|SAVINGS? (?:BANK )?INTEREST""", RegexOption.IGNORE_CASE)
     private val ifscLike = Regex("""^[A-Z]{4}0[A-Z0-9]{6}$""")
+    private val neftRef = Regex("""^[A-Z]{2,6}[A-Z0-9]{8,}$""")
+    private val trailingBank = Regex("""^(?:HDFC|SBI|ICICI|AXIS|KOTAK|BOB|PNB|YES|IDFC)\s*[A-Z]?$""", RegexOption.IGNORE_CASE)
     private val noise = setOf(
         "UPI", "DR", "CR", "P2A", "P2M", "P2P", "PAY", "PAYMENT", "SENT", "RECEIVED", "COLLECT", "IMPS", "NEFT", "RTGS", "MMT",
         "UPIINTENT", "UPI INTENT", "NA", "NO REMARKS", "REMARKS", "INB", "MOB", "MB", "IB", "TO", "BY", "FROM", "TRANSFER",
-        "REV", "REVERSAL", "REFUND", "AUTOPAY", "MANDATE", "NULL",
+        "REV", "REVERSAL", "REFUND", "AUTOPAY", "MANDATE", "NULL", "PRCR", "ACHDR", "CMS", "BNA", "CDAR", "SWT",
     )
     private val bankish = Regex("""\bBANK\b|\bBANK OF\b|^STATE BANK|^(?:SBIN|HDFC|ICIC|UTIB|KKBK|YESB|PUNB|BARB|CNRB|UBIN|IDFB|INDB|PYTM|AIRP|FDRL|IBKL|BKID|PAYTM|YBL|AXL|IBL|OKAXIS|OKSBI|OKICICI|OKHDFCBANK)$""")
+
+    /** Exact time of day embedded in a narration ("UPI/ref/15:24:27/UPI/...", "BNA/CDAR/.../19:00:56/SWT"), or null. */
+    fun timeOf(narration: String): java.time.LocalTime? = timeInNarration.find(narration)?.let { m ->
+        runCatching { java.time.LocalTime.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()) }.getOrNull()
+    }
 
     fun read(line: StatementLine, holder: String?, bank: String? = null): Reading {
         val n = line.narration
         val parts = n.split('-').map { it.trim() }
+        val slashTokens = n.split('/').map { it.trim().trim('-', ' ') }.filter { it.isNotEmpty() }
         val upper = n.uppercase()
         val bankLabel = bank ?: BankStatement.UNKNOWN_BANK
         val r = when {
@@ -344,13 +369,33 @@ object Narration {
                 val ref = parts.firstOrNull { twelveDigits.matches(it) } ?: line.ref?.takeIf { twelveDigits.matches(it) }
                 Reading(name, ref, null)
             }
+            // Bank of Baroda: UPI/<12-digit-ref>/<HH:MM:SS>/UPI/<payee_or_vpa>[/<remark>]
+            slashTokens.size >= 5 && slashTokens[0].equals("UPI", true) && twelveDigits.matches(slashTokens[1]) && slashTokens[3].equals("UPI", true) -> {
+                Reading(slashTokens[4].ifBlank { null }, slashTokens[1], null)
+            }
+            // Bank of Baroda card/POS: PRCR/<MERCHANT>/<CITY_OR_PHONE>
+            upper.startsWith("PRCR/") -> Reading(slashTokens.getOrNull(1)?.ifBlank { null }, null, null)
+            // Bank of Baroda ACH debit: ACHDR/<UMRN_OR_REF>/...
+            upper.startsWith("ACHDR/") -> Reading("ACH auto-debit", slashTokens.lastOrNull { twelveDigits.matches(it) }, null)
+            // Bank of Baroda CMS collection: CMS/<PAYEE>/<REF>
+            upper.startsWith("CMS/") -> Reading(slashTokens.getOrNull(1)?.ifBlank { null }, null, null)
             atm.containsMatchIn(n) && line.type == TxnType.DEBIT -> Reading("ATM withdrawal", null, Categorizer.CASH)
             cashDeposit.containsMatchIn(n) && line.type == TxnType.CREDIT -> Reading("Cash deposit", null, Categorizer.SELF)
             interest.containsMatchIn(n) && line.type == TxnType.CREDIT -> Reading("$bankLabel interest", null, Categorizer.INCOME)
             upper.startsWith("ACH D") -> Reading(parts.getOrNull(1)?.ifBlank { null }, null, null)
             upper.startsWith("ACH C") -> Reading(null, null, null)
             upper.startsWith("IMPS-") -> Reading(parts.getOrNull(2)?.ifBlank { null }, parts.getOrNull(1)?.takeIf { twelveDigits.matches(it) }, null)
-            upper.startsWith("NEFT") && '/' !in n -> Reading(parts.getOrNull(3)?.ifBlank { null }, null, null)
+            upper.startsWith("NEFT") && '/' !in n -> {
+                // HDFC: NEFT CR-IFSC-BANK-NAME-REF; BoB: NEFT-REF-NAME[-BANK]
+                val candidate = if (parts.size >= 5 && ifscLike.matches(parts[1].uppercase())) {
+                    parts.getOrNull(3)
+                } else {
+                    parts.drop(1).firstOrNull { p ->
+                        p.isNotBlank() && !ifscLike.matches(p.uppercase()) && !neftRef.matches(p.uppercase()) && !trailingBank.matches(p)
+                    }
+                }
+                Reading(candidate?.ifBlank { null }, null, null)
+            }
             upper.startsWith("POS ") -> Reading(posTime.find(n)?.groupValues?.get(1)?.trim(), null, null)
             charges.containsMatchIn(n) && line.type == TxnType.DEBIT -> Reading("$bankLabel charges", null, "Bills & Recharge")
             upper.startsWith("DEBIT CARD PUR ADJ") -> Reading("Card purchase adjustment", null, null)
@@ -388,9 +433,15 @@ object Narration {
      * the bank cutting names short ("SHUBHAM VIJAY WAGHMA" for "SHUBHAM VIJAY WAGHMARE").
      */
     internal fun isHolder(name: String?, holder: String?): Boolean {
-        val words = name?.uppercase()?.split(Regex("""[^A-Z]+"""))?.filter { it.isNotEmpty() } ?: return false
+        val raw = name?.trim() ?: return false
         val own = holder?.uppercase()?.split(Regex("""[^A-Z]+"""))?.filter { it.isNotEmpty() } ?: return false
-        if (words.size < 2) return false
-        return words.all { w -> own.any { o -> o == w || (w.length >= 4 && o.startsWith(w)) } }
+        val words = raw.uppercase().split(Regex("""[^A-Z]+""")).filter { it.isNotEmpty() }
+        if (words.size >= 2) {
+            return words.all { w -> own.any { o -> o == w || (w.length >= 4 && o.startsWith(w)) } }
+        }
+        // A glued VPA handle ("waghmareshubham52-3") counts when it contains the holder's first name and another part.
+        val handle = raw.substringBefore('@').uppercase().replace(Regex("""[^A-Z]"""), "")
+        val first = own.firstOrNull()?.takeIf { it.length >= 4 } ?: return false
+        return handle.contains(first) && own.drop(1).any { it.length >= 4 && handle.contains(it) }
     }
 }

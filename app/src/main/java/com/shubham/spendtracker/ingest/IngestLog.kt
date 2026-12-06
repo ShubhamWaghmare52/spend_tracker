@@ -50,17 +50,20 @@ object IngestLog {
     /** Masks the senders' phone numbers in lines written before senders were masked (1.6.3). */
     fun maskNumbers(line: String): String = line.replace(loggedNumber, "a phone number")
 
-    private var lastRepeatKey: String? = null
-    private var lastRepeatAt = 0L
+    private const val MAX_REPEAT_KEYS = 32
+    private val recentKeys = object : LinkedHashMap<String, Long>(MAX_REPEAT_KEYS + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > MAX_REPEAT_KEYS
+    }
 
     /**
-     * True when the same notification was just logged: UPI apps (BHIM) often post one twice within a
-     * second. Only the log skips it; the notification is still read.
+     * True when the same notification was just seen: UPI apps (BHIM) often post two or three
+     * notifications in a burst. Remembering several recent keys ensures interleaved notifications
+     * still suppress repeats. Only the log skips it; the notification is still read.
      */
     fun isRepeat(key: String, now: Long = System.currentTimeMillis()): Boolean = synchronized(this) {
-        val repeat = key == lastRepeatKey && now - lastRepeatAt < REPEAT_MS
-        lastRepeatKey = key
-        lastRepeatAt = now
+        val prev = recentKeys[key]
+        val repeat = prev != null && now - prev < REPEAT_MS
+        recentKeys[key] = now
         repeat
     }
 

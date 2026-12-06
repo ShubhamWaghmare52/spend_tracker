@@ -121,8 +121,8 @@ internal fun ringTarget(period: Period, dailyLimit: Long, today: LocalDate = Loc
 }
 
 /** The same stretch of time one period earlier, e.g. Sunday–now of last week. */
-private fun previousWindow(period: Period): Pair<Long, Long> {
-    val start = startDate(period)
+private fun previousWindow(period: Period, today: LocalDate): Pair<Long, Long> {
+    val start = startDate(period, today)
     val prev = when (period) {
         Period.TODAY -> start.minusDays(1)
         Period.WEEK -> start.minusWeeks(1)
@@ -158,6 +158,7 @@ fun HomeScreen(
     lowBalance: Long,
     onSetLowBalance: (Long) -> Unit,
     onDismissGap: (String) -> Unit,
+    onDismissUpcoming: (com.shubham.spendtracker.data.UpcomingDebit) -> Unit = {},
     splits: List<Split>,
     insights: OverviewInsights,
     actions: TxnActions,
@@ -172,20 +173,22 @@ fun HomeScreen(
     var editingLimit by remember { mutableStateOf(false) }
     var editingLowBalance by remember { mutableStateOf(false) }
     var addingPayment by remember { mutableStateOf<ManualPayment?>(null) }
+    var dismissingUpcoming by remember { mutableStateOf<com.shubham.spendtracker.data.UpcomingDebit?>(null) }
     var listQuery by remember { mutableStateOf<PaymentQuery?>(null) }
     var selectedBar by remember { mutableStateOf<Int?>(null) }
     var detailId by remember { mutableStateOf<Long?>(null) }
 
-    val periodStart = startOf(period)
+    val today = insights.today
+    val periodStart = startDate(period, today).millis()
     val inPeriod = remember(txns, periodStart) { txns.filter { it.timestamp >= periodStart && it.category != Categorizer.SELF } }
     val spent = inPeriod.filter(::isSpend)
     val spentTotal = spent.sumOf { it.amountPaise }
     val receivedTotal = inPeriod.filter { it.type == TxnType.CREDIT }.sumOf { it.amountPaise }
-    val prevTotal = remember(txns, periodStart) {
-        val (from, to) = previousWindow(period)
+    val prevTotal = remember(txns, periodStart, today) {
+        val (from, to) = previousWindow(period, today)
         txns.filter { it.timestamp in from until to && isSpend(it) }.sumOf { it.amountPaise }
     }
-    val ring = ringTarget(period, dailyLimit)
+    val ring = ringTarget(period, dailyLimit, today)
     LaunchedEffect(Unit) { if (playIntro) onIntroStarted() }
     // Meters fill and bars grow again whenever the period changes.
     val growth = rememberGrowth(period, delayMs = if (playIntro) 200 else 0)
@@ -277,9 +280,13 @@ fun HomeScreen(
         val repeating = remember(insights) { Upcoming.unannounced(insights.recurring, coming) }
         if (coming.isNotEmpty() || repeating.isNotEmpty()) {
             Entrance(2, playIntro) {
-                UpcomingCard(coming, repeating, insights.recurring.sumOf { it.typicalPaise }, showBalances) { r ->
-                    listQuery = PaymentQuery(payeeName(r.merchant) ?: r.merchant, 0, Long.MAX_VALUE, merchant = r.merchant)
-                }
+                UpcomingCard(
+                    coming, repeating, insights.recurring.sumOf { it.typicalPaise }, showBalances,
+                    onTapNotice = { dismissingUpcoming = it.notice },
+                    onOpenRepeating = { r ->
+                        listQuery = PaymentQuery(payeeName(r.merchant) ?: r.merchant, 0, Long.MAX_VALUE, merchant = r.merchant)
+                    },
+                )
             }
         }
 
@@ -320,14 +327,14 @@ fun HomeScreen(
                     subtitle = if (prevTotal > 0) "By this time ${period.noun} you'd spent ${formatRupeesShort(prevTotal)}" else null,
                 ) {}
             } else {
-                val start = startDate(period)
+                val start = startDate(period, today)
                 val days = if (period == Period.WEEK) 7 else start.lengthOfMonth()
                 val perDay = LongArray(days)
                 spent.forEach {
                     val idx = ChronoUnit.DAYS.between(start, it.timestamp.toDate()).toInt()
                     if (idx in 0 until days) perDay[idx] += it.amountPaise
                 }
-                val todayIdx = ChronoUnit.DAYS.between(start, LocalDate.now()).toInt()
+                val todayIdx = ChronoUnit.DAYS.between(start, today).toInt()
                 val openDay = { i: Int ->
                     selectedBar = i
                     val day = start.plusDays(i.toLong())
@@ -430,8 +437,7 @@ fun HomeScreen(
         }
 
         // The month's recap, one tap away
-        val reviewMonth = remember { Wrapped.monthFor(LocalDate.now()) }
-        val review = remember(txns) { Wrapped.compute(txns, reviewMonth) }
+        val review = insights.review
         if (review != null) {
             Entrance(5, playIntro) { ReviewCard(review, onOpenReview) }
         }
@@ -466,6 +472,17 @@ fun HomeScreen(
     }
     if (editingLimit) {
         LimitDialog(dailyLimit, onDismiss = { editingLimit = false }, onSave = { onSetLimit(it); editingLimit = false })
+    }
+    dismissingUpcoming?.let { notice ->
+        AlertDialog(
+            onDismissRequest = { dismissingUpcoming = null },
+            title = { Text(payeeName(notice.payee) ?: "Automatic debit") },
+            text = { Text("Hide this ${formatRupees(notice.amountPaise)} notice if it was already paid or cancelled.") },
+            confirmButton = {
+                TextButton(onClick = { onDismissUpcoming(notice); dismissingUpcoming = null }) { Text("Already paid / hide") }
+            },
+            dismissButton = { TextButton(onClick = { dismissingUpcoming = null }) { Text("Keep") } },
+        )
     }
 }
 
@@ -891,6 +908,7 @@ private fun UpcomingCard(
     repeating: List<RecurringPayment>,
     monthlyRepeating: Long,
     showBalances: Boolean,
+    onTapNotice: (UpcomingPayment) -> Unit,
     onOpenRepeating: (RecurringPayment) -> Unit,
 ) {
     SectionCard(
@@ -899,7 +917,7 @@ private fun UpcomingCard(
     ) {
         coming.forEach { c ->
             val n = c.notice
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Column(Modifier.fillMaxWidth().clickable { onTapNotice(c) }.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     MerchantAvatar(n.payee, Categorizer.OTHER, 40.dp)
                     Spacer(Modifier.width(12.dp))

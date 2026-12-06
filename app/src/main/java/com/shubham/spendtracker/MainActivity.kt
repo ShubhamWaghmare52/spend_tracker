@@ -300,6 +300,7 @@ class MainActivity : FragmentActivity() {
                 val launchStatementPicker = {
                     statementLauncher.launch(
                         arrayOf(
+                            "application/pdf",
                             "application/vnd.ms-excel", "application/x-msexcel", "application/octet-stream",
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                             "text/csv", "text/comma-separated-values", "text/plain", "text/html", "text/tab-separated-values",
@@ -307,12 +308,12 @@ class MainActivity : FragmentActivity() {
                     )
                 }
                 val statementState by com.shubham.spendtracker.statement.StatementReminder.state(context).collectAsStateWithLifecycle()
-                // The monthly nudge only makes sense for someone with an HDFC account, the bank it can read.
+                val overview by androidx.lifecycle.viewmodel.compose.viewModel<com.shubham.spendtracker.ui.OverviewViewModel>().insights.collectAsStateWithLifecycle()
+                // The monthly nudge only makes sense once the user has at least one recognised bank account.
                 val hasBank = remember(txns) { txns.any { com.shubham.spendtracker.ui.bankName(it.sourceApp) != null } }
-                val statementDue = hasBank && statementState?.let { com.shubham.spendtracker.statement.StatementReminder.due(it, LocalDate.now()) } == true
+                val statementDue = hasBank && statementState?.let { com.shubham.spendtracker.statement.StatementReminder.due(it, overview.today) } == true
                 val setCategory: (Transaction, String) -> Unit = { t, c -> app.appScope.launch { app.repository.setCategory(t, c) } }
                 val splits by app.repository.splits.collectAsStateWithLifecycle(emptyList())
-                val overview by androidx.lifecycle.viewmodel.compose.viewModel<com.shubham.spendtracker.ui.OverviewViewModel>().insights.collectAsStateWithLifecycle()
                 val snackbar = remember { SnackbarHostState() }
                 val uiScope = rememberCoroutineScope()
                 // Categories by how often they're used, for the short list in a payment's details.
@@ -334,7 +335,7 @@ class MainActivity : FragmentActivity() {
                             }
                         },
                         saveNote = { t, note, tags -> app.appScope.launch { app.repository.saveNote(t, note, tags) } },
-                        split = { t, people -> app.appScope.launch { app.repository.split(t, people) } },
+                        split = { t, people, includeSelf -> app.appScope.launch { app.repository.split(t, people, includeSelf) } },
                         removeSplits = { t -> app.appScope.launch { app.repository.removeSplits(t) } },
                         setSettled = { sp, on -> app.appScope.launch { app.repository.setSettled(sp, on) } },
                         addPayment = { p -> app.appScope.launch { app.repository.addManual(p) } },
@@ -458,6 +459,7 @@ class MainActivity : FragmentActivity() {
                                     if (paise > 0) askNotificationPermission()
                                 },
                                 modifier = m,
+                                today = overview.today,
                             )
                             shownPage == Page.MAIN && shownTab == TAB_SPLITS -> SplitsScreen(
                                 txns, splits, actions,
@@ -465,7 +467,7 @@ class MainActivity : FragmentActivity() {
                                 onSetUpiId = { id -> AppSettings.update(context) { it.copy(upiId = id) } },
                                 modifier = m,
                             )
-                            shownPage == Page.WRAPPED -> WrappedScreen(txns, onDone = { page = Page.MAIN }, modifier = m)
+                            shownPage == Page.WRAPPED -> WrappedScreen(txns, modifier = m)
                             shownPage == Page.SETTINGS -> SettingsScreen(
                                 settings = settings ?: AppSettings.Values(),
                                 versionName = BuildConfigVersion.name(context),
@@ -538,6 +540,7 @@ class MainActivity : FragmentActivity() {
                                     if (paise > 0) askNotificationPermission()
                                 },
                                 onDismissGap = { DismissedGaps.dismiss(context, it) },
+                                onDismissUpcoming = { notice -> app.appScope.launch { app.repository.dismissUpcoming(notice) } },
                                 splits = splits,
                                 insights = overview,
                                 actions = actions,
@@ -638,8 +641,10 @@ class MainActivity : FragmentActivity() {
             val plan = spendApp.repository.importStatement(statement)
             com.shubham.spendtracker.statement.StatementReminder.imported(this)
             val added = plan.add.size
+            val enriched = plan.enrich.size
             when {
-                added == 0 -> "All ${plan.alreadyHere} payments in this statement were already here"
+                added == 0 && enriched == 0 -> "All ${plan.alreadyHere} payments in this statement were already here"
+                added == 0 -> "All ${plan.alreadyHere} payments were already here · updated $enriched with account or ref"
                 else -> "Added $added ${if (added == 1) "payment" else "payments"} from your ${plan.bank ?: "bank"} statement · ${plan.alreadyHere} were already here"
             }
         } catch (e: IllegalArgumentException) {
@@ -670,7 +675,7 @@ class MainActivity : FragmentActivity() {
         private const val TAB_BUDGETS = 3
 
         // Bump when the SMS parser improves so existing imports are re-parsed once.
-        private const val PARSER_VERSION = 16
+        private const val PARSER_VERSION = 17
 
         fun hasSms(context: Context) =
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED

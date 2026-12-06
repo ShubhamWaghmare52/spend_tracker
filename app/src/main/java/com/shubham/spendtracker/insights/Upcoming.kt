@@ -60,10 +60,13 @@ object Upcoming {
         val bank = bankName(n.sourceApp)
         val from = maxOf(n.noticeAt, n.dueAt - EARLY_MS)
         val to = n.dueAt + LATE_MS
+        val payeeKey = com.shubham.spendtracker.parser.Categorizer.merchantKey(n.payee)
         return debits.any { t ->
-            abs(t.amountPaise - n.amountPaise) < TOLERANCE_PAISE &&
-                t.timestamp in from..to &&
-                (bank == null || bankName(t.sourceApp) == null || bankName(t.sourceApp) == bank)
+            val amountOk = abs(t.amountPaise - n.amountPaise) < TOLERANCE_PAISE
+            val bankOk = bank == null || bankName(t.sourceApp) == null || bankName(t.sourceApp) == bank
+            if (!amountOk || !bankOk) return@any false
+            val samePayee = payeeKey != null && com.shubham.spendtracker.parser.Categorizer.merchantKey(t.merchant)?.contains(payeeKey) == true
+            if (samePayee) t.timestamp in (n.dueAt - LATE_MS)..to else t.timestamp in from..to
         }
     }
 

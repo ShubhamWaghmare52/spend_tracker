@@ -17,10 +17,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,8 +41,10 @@ import androidx.compose.ui.unit.dp
 import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.insights.WrapStats
 import com.shubham.spendtracker.insights.Wrapped
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -66,26 +77,49 @@ private fun factsFor(w: WrapStats): List<Fact> = buildList {
 
 /** A month's spending on one page: the total against the month before, then the few facts worth knowing. */
 @Composable
-fun WrappedScreen(txns: List<Transaction>, onDone: () -> Unit, modifier: Modifier = Modifier) {
-    val month = remember { Wrapped.monthFor(LocalDate.now()) }
-    val stats = remember(txns) { Wrapped.compute(txns, month) }
-    if (stats == null) {
-        Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Text("Not enough payments yet for a recap. Check back after a few days of spending.", textAlign = TextAlign.Center)
-        }
-        return
+fun WrappedScreen(txns: List<Transaction>, modifier: Modifier = Modifier) {
+    val thisMonth = YearMonth.now()
+    val firstMonth = remember(txns) {
+        txns.minOfOrNull { it.timestamp }?.let { YearMonth.from(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())) }
     }
-    val isCurrent = month == YearMonth.now()
-    // Compare like with like: this month so far against the same days of last month.
-    val before = remember(txns) { Wrapped.spentBefore(txns, month, if (isCurrent) LocalDate.now().dayOfMonth else null) }
-    val monthName = month.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-    val prevName = month.minusMonths(1).month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-    val facts = remember(stats) { factsFor(stats) }
+    var monthCode by rememberSaveable { mutableStateOf(Wrapped.monthFor(LocalDate.now()).toString()) }
+    val month = YearMonth.parse(monthCode)
+    val canBack = firstMonth != null && month > firstMonth
+    val canForward = month < thisMonth
+    val stats = remember(txns, monthCode) { Wrapped.compute(txns, month) }
 
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { monthCode = month.minusMonths(1).toString() }, enabled = canBack) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous month")
+            }
+            Text(
+                "${month.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)} ${month.year}",
+                Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            IconButton(onClick = { monthCode = month.plusMonths(1).toString() }, enabled = canForward) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next month")
+            }
+        }
+        if (stats == null) {
+            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text("Not enough payments in this month for a recap.", textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            return@Column
+        }
+        val isCurrent = month == thisMonth
+        // Compare like with like: this month so far against the same days of last month.
+        val before = remember(txns, monthCode) { Wrapped.spentBefore(txns, month, if (isCurrent) LocalDate.now().dayOfMonth else null) }
+        val monthName = month.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+        val prevName = month.minusMonths(1).month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+        val facts = remember(stats) { factsFor(stats) }
+
         Column(
             Modifier
                 .fillMaxWidth()

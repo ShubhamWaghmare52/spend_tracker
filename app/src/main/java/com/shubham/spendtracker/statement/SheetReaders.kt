@@ -13,11 +13,11 @@ import javax.xml.parsers.SAXParserFactory
  * tab-separated text, or an HTML table saved with an .xls name (several banks do this). All become an [XlsSheet].
  */
 object SheetFile {
-    fun read(bytes: ByteArray): XlsSheet {
+    fun read(bytes: ByteArray, password: String? = null): XlsSheet {
         if (bytes.size >= 8 && bytes[0] == 0xD0.toByte() && bytes[1] == 0xCF.toByte()) return XlsReader.read(bytes)
         if (bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) return XlsxReader.read(bytes)
         if (bytes.size >= 5 && String(bytes, 0, 5, Charsets.ISO_8859_1) == "%PDF-") {
-            return PdfReader.read(bytes)
+            return PdfReader.read(bytes, password)
         }
         val text = TextDecoding.decode(bytes)
         return if (Regex("""<\s*table""", RegexOption.IGNORE_CASE).containsMatchIn(text.take(200_000))) HtmlTableReader.read(text)

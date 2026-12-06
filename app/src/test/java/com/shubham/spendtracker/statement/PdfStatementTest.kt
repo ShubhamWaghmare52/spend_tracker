@@ -1,18 +1,40 @@
 package com.shubham.spendtracker.statement
 
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
 import com.shubham.spendtracker.parser.Categorizer
 import com.shubham.spendtracker.parser.TxnType
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
 import java.util.zip.Deflater
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class PdfStatementTest {
+    @Before fun setupPdfBox() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        PDFBoxResourceLoader.init(ctx)
+        PdfReader.register(ctx)
+    }
     @Test fun parsesBobWorldPdfWithFlateStreamToUnicodeAndWrappedDescriptions() {
         val content = buildString {
             // Vertical header details (label above value), placed after table in stream to verify Y sorting.
@@ -24,19 +46,19 @@ class PdfStatementTest {
             appendLine("BT /F1 10 Tf 440 666 Td (BARB0CHINCH) Tj ET")
 
             // Table header
-            appendLine("BT /F1 9 Tf 30 600 Td (Sr no) Tj 40 0 Td (Transaction date) Tj 75 0 Td (Value date) Tj 80 0 Td (Description) Tj 160 0 Td (Cheque number) Tj 70 0 Td (Debit) Tj 50 0 Td (Credit) Tj 50 0 Td (Balance) Tj ET")
+            appendLine("BT /F1 9 Tf 30 600 Td (Sr no) Tj 40 0 Td (Transaction date) Tj 75 0 Td (Value date) Tj 80 0 Td (Description) Tj 220 0 Td (Cheque number) Tj 70 0 Td (Debit) Tj 50 0 Td (Credit) Tj 50 0 Td (Balance) Tj ET")
 
             // Row 1: normal single-line BoB UPI payment
-            appendLine("BT /F1 8 Tf 30 570 Td (1) Tj 40 0 Td (06 Dec 2025) Tj 75 0 Td (06 Dec 2025) Tj 80 0 Td (UPI/570664712951/15:24:27/UPI/q897630098@ybl/UPI) Tj 160 0 Td (-) Tj 70 0 Td (100.00) Tj 50 0 Td (-) Tj 50 0 Td (5,326.94 CR) Tj ET")
+            appendLine("BT /F1 8 Tf 30 570 Td (1) Tj 40 0 Td (06 Dec 2025) Tj 75 0 Td (06 Dec 2025) Tj 80 0 Td (UPI/570664712951/15:24:27/UPI/q897630098@ybl/UPI) Tj 220 0 Td (-) Tj 70 0 Td (100.00) Tj 50 0 Td (-) Tj 50 0 Td (5,326.94 CR) Tj ET")
 
             // Row 2: vertically-centered Date/Amount/Balance with 2-line wrapped VPA description
             appendLine("BT /F1 8 Tf 225 545 Td (UPI/570646115458/17:49:28/UPI/9309054408@timecos) Tj ET")
-            appendLine("BT /F1 8 Tf 30 540 Td (2) Tj 40 0 Td (06 Dec 2025) Tj 75 0 Td (06 Dec 2025) Tj 240 0 Td (-) Tj 70 0 Td (382.00) Tj 50 0 Td (-) Tj 50 0 Td (4,944.94 CR) Tj ET")
+            appendLine("BT /F1 8 Tf 30 540 Td (2) Tj 40 0 Td (06 Dec 2025) Tj 75 0 Td (06 Dec 2025) Tj 300 0 Td (-) Tj 70 0 Td (382.00) Tj 50 0 Td (-) Tj 50 0 Td (4,944.94 CR) Tj ET")
             appendLine("BT /F1 8 Tf 225 535 Td (m) Tj ET")
 
             // Row 3: NEFT credit with wrapped company name
             appendLine("BT /F1 8 Tf 225 510 Td (NEFT-IN22534043171949-NEXTBILLION TECHNOLOGY) Tj ET")
-            appendLine("BT /F1 8 Tf 30 505 Td (3) Tj 40 0 Td (06 Dec 2025) Tj 75 0 Td (06 Dec 2025) Tj 240 0 Td (-) Tj 70 0 Td (-) Tj 50 0 Td (1.00) Tj 50 0 Td (4,945.94 CR) Tj ET")
+            appendLine("BT /F1 8 Tf 30 505 Td (3) Tj 40 0 Td (06 Dec 2025) Tj 75 0 Td (06 Dec 2025) Tj 300 0 Td (-) Tj 70 0 Td (-) Tj 50 0 Td (1.00) Tj 50 0 Td (4,945.94 CR) Tj ET")
             appendLine("BT /F1 8 Tf 225 500 Td (PRIVA) Tj ET")
 
             // Footer
@@ -121,6 +143,174 @@ class PdfStatementTest {
         val plan = StatementImport.plan(stmt, emptyList(), ZoneOffset.UTC)
         val expected = LocalDate.of(2025, 12, 6).atTime(15, 24, 27).toInstant(ZoneOffset.UTC).toEpochMilli()
         assertEquals(expected, plan.add.single().parsed.timestamp)
+    }
+
+    @Test fun ruledTableGridPdfExtractsMultiLineCellsAndSkipsPage2Headers() {
+        val pdf = PDDocument().use { doc ->
+            val colX = floatArrayOf(30f, 100f, 340f, 415f, 490f, 565f)
+            val headers = listOf("Txn Date", "Description", "Debit", "Credit", "Balance")
+
+            fun drawTableRow(cs: PDPageContentStream, yTop: Float, rowH: Float, cells: List<List<String>>, bold: Boolean = false) {
+                val yBot = yTop - rowH
+                for (c in 0 until colX.lastIndex) {
+                    cs.addRect(colX[c], yBot, colX[c + 1] - colX[c], rowH)
+                    cs.stroke()
+                    val lines = cells.getOrElse(c) { emptyList() }
+                    lines.forEachIndexed { i, text ->
+                        cs.beginText()
+                        cs.setFont(if (bold) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA, 8f)
+                        cs.newLineAtOffset(colX[c] + 4f, yTop - 11f - i * 10f)
+                        cs.showText(text)
+                        cs.endText()
+                    }
+                }
+            }
+
+            // Page 1: header details + table header + 1 row with 3-line wrapped description inside one cell.
+            val p1 = PDPage(PDRectangle.A4)
+            doc.addPage(p1)
+            PDPageContentStream(doc, p1).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA_BOLD, 10f)
+                cs.newLineAtOffset(30f, 780f)
+                cs.showText("STATE BANK OF INDIA  A/C No: 000012349876  IFSC: SBIN0001234")
+                cs.endText()
+
+                drawTableRow(cs, 750f, 20f, headers.map { listOf(it) }, bold = true)
+                drawTableRow(
+                    cs, 730f, 40f,
+                    listOf(
+                        listOf("06-12-2025"),
+                        listOf("TO TRANSFER-", "UPI/DR/570664712951/TEA STALL/", "SBIN/teastall@okicici/Chai"),
+                        listOf("45.00"),
+                        emptyList(),
+                        listOf("9,955.00 CR"),
+                    ),
+                )
+            }
+
+            // Page 2: repeated table header + another row.
+            val p2 = PDPage(PDRectangle.A4)
+            doc.addPage(p2)
+            PDPageContentStream(doc, p2).use { cs ->
+                drawTableRow(cs, 780f, 20f, headers.map { listOf(it) }, bold = true)
+                drawTableRow(
+                    cs, 760f, 24f,
+                    listOf(
+                        listOf("07-12-2025"),
+                        listOf("BY TRANSFER-NEFT-HDFC0001234-ACME CORP"),
+                        emptyList(),
+                        listOf("500.00"),
+                        listOf("10,455.00 CR"),
+                    ),
+                )
+            }
+
+            ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+        }
+
+        val stmt = StatementParser.parse(SheetFile.read(pdf))
+        assertEquals("SBI", stmt.bank)
+        assertEquals("9876", stmt.last4)
+        assertEquals(2, stmt.lines.size)
+        assertEquals("TO TRANSFER- UPI/DR/570664712951/TEA STALL/ SBIN/teastall@okicici/Chai", stmt.lines[0].narration)
+        assertEquals(4500L, stmt.lines[0].amountPaise)
+        assertEquals(TxnType.DEBIT, stmt.lines[0].type)
+        assertEquals(50000L, stmt.lines[1].amountPaise)
+        assertEquals(TxnType.CREDIT, stmt.lines[1].type)
+    }
+
+    @Test fun borderlessMultiLinePdfMergesThreeLineNarrations() {
+        val pdf = PDDocument().use { doc ->
+            val p = PDPage(PDRectangle.A4)
+            doc.addPage(p)
+            PDPageContentStream(doc, p).use { cs ->
+                fun text(x: Float, y: Float, s: String) {
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 9f)
+                    cs.newLineAtOffset(x, y)
+                    cs.showText(s)
+                    cs.endText()
+                }
+                text(30f, 780f, "AXIS BANK LTD   Account Number: 918010012345678")
+                text(30f, 740f, "Tran Date")
+                text(110f, 740f, "Particulars")
+                text(350f, 740f, "Debit")
+                text(430f, 740f, "Credit")
+                text(500f, 740f, "Balance")
+
+                text(30f, 710f, "10-12-2025")
+                text(110f, 710f, "UPI/P2A/612345678901/SWIGGY INSTAMART/")
+                text(350f, 710f, "250.00")
+                text(500f, 710f, "1,750.00")
+                text(110f, 699f, "ORDER PAYMENT/HDFC BANK/")
+                text(110f, 688f, "swiggy@hdfc")
+            }
+            ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+        }
+
+        val stmt = StatementParser.parse(SheetFile.read(pdf))
+        assertEquals("Axis Bank", stmt.bank)
+        assertEquals("5678", stmt.last4)
+        assertEquals(1, stmt.lines.size)
+        assertEquals("UPI/P2A/612345678901/SWIGGY INSTAMART/ ORDER PAYMENT/HDFC BANK/ swiggy@hdfc", stmt.lines[0].narration)
+        assertEquals(25000L, stmt.lines[0].amountPaise)
+        assertEquals(TxnType.DEBIT, stmt.lines[0].type)
+    }
+
+    @Test fun encryptedPdfPromptsForPasswordAndUnlocksWithRightPassword() {
+        val encryptedPdf = PDDocument().use { doc ->
+            val p = PDPage(PDRectangle.A4)
+            doc.addPage(p)
+            PDPageContentStream(doc, p).use { cs ->
+                fun text(x: Float, y: Float, s: String) {
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 9f)
+                    cs.newLineAtOffset(x, y)
+                    cs.showText(s)
+                    cs.endText()
+                }
+                text(30f, 780f, "HDFC BANK  Account No: 50100123456789")
+                text(30f, 740f, "Date")
+                text(110f, 740f, "Narration")
+                text(350f, 740f, "Withdrawal Amt.")
+                text(450f, 740f, "Deposit Amt.")
+                text(520f, 740f, "Closing Balance")
+                text(30f, 715f, "15/12/2025")
+                text(110f, 715f, "UPI-ZOMATO-zomato@ybl-123456789012")
+                text(350f, 715f, "180.00")
+                text(520f, 715f, "3,820.00")
+            }
+            val policy = StandardProtectionPolicy("ownerSecret", "dob1999", AccessPermission()).apply {
+                encryptionKeyLength = 128
+            }
+            doc.protect(policy)
+            ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+        }
+
+        val noPass = assertThrows(PdfPasswordRequired::class.java) { SheetFile.read(encryptedPdf) }
+        assertFalse(noPass.wrongPassword)
+
+        val wrong = assertThrows(PdfPasswordRequired::class.java) { SheetFile.read(encryptedPdf, "wrongpass") }
+        assertTrue(wrong.wrongPassword)
+
+        val stmt = StatementParser.parse(SheetFile.read(encryptedPdf, "dob1999"))
+        assertEquals("HDFC Bank", stmt.bank)
+        assertEquals("6789", stmt.last4)
+        assertEquals(18000L, stmt.lines.single().amountPaise)
+        assertEquals("ZOMATO", Narration.read(stmt.lines.single(), null, stmt.bank).payee)
+    }
+
+    @Test fun malformedOrBlankPdfExplainsWhyItCantBeRead() {
+        val invalid = assertThrows(NotAStatement::class.java) { SheetFile.read("%PDF-1.7 ...".toByteArray()) }
+        assertTrue(invalid.message!!.contains("PDF", ignoreCase = true))
+
+        val blank = PDDocument().use { doc ->
+            doc.addPage(PDPage(PDRectangle.A4))
+            ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+        }
+        val err = assertThrows(NotAStatement::class.java) { SheetFile.read(blank) }
+        assertTrue(err.message!!.contains("scanned", ignoreCase = true))
     }
 
     /** Builds a valid PDF 1.5 with Flate-compressed content stream and a ToUnicode CMap. */

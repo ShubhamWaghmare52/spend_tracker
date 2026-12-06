@@ -24,6 +24,7 @@ class SpendApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashReporter.install(this)
+        com.shubham.spendtracker.statement.PdfReader.register(this)
         AppSettings.values(this) // loads privacy mode before anything is drawn (widget included)
         MonthlySummaryWorker.schedule(this)
         // Any payment, category change or limit change redraws the home screen widget (debounced across batch imports).

@@ -39,7 +39,7 @@ data class BankStatement(
     }
 }
 
-class NotAStatement(message: String) : IllegalArgumentException(message)
+open class NotAStatement(message: String) : IllegalArgumentException(message)
 
 /**
  * Reads any bank's statement table: finds the header row by its column names (Date, Narration /
@@ -138,7 +138,7 @@ object StatementParser {
     private val title = Regex("""^(?:MR|MRS|MS|MISS|DR|M/S|SHRI|SMT|KUM)\.?\s+""", RegexOption.IGNORE_CASE)
     private val nameLabel = Regex("""^(?:account\s*holder(?:'?s)?\s*name|account\s*holder|account\s*name|a/c\s*name|customer\s*name|name)\s*[:\-]?\s*(.*)$""", RegexOption.IGNORE_CASE)
     private val tableEnd = Regex("""^\*{3,}|statement\s+summary|^opening\s+balance|^closing\s+balance|^total\b|^grand\s+total|end\s+of\s+statement""", RegexOption.IGNORE_CASE)
-    private val pageChrome = Regex("""\bpage\s+\d+\s+of\s+\d+\b|computer[- ]generated\s+statement|\btransaction\s+date\b.*\bbalance\b""", RegexOption.IGNORE_CASE)
+    private val pageChrome = Regex("""\bpage\s+\d+\s+of\s+\d+\b|computer[- ]generated\s+statement|\b(?:tran(?:saction)?|txn|value|post(?:ing)?)?\s*date\b.*\b(?:debit|withdrawal|amount|credit|deposit)\b.*\bbalance\b""", RegexOption.IGNORE_CASE)
 
     private val fieldLabelWords = Regex("""\b(?:number|type|date|branch|address|ifsc|micr|nominee|scheme|account|holder|details|mobile|email|ckyc|helpline|code|flag)\b""", RegexOption.IGNORE_CASE)
 

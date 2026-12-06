@@ -120,6 +120,17 @@ import com.shubham.spendtracker.ingest.PaymentNotificationListener
 import com.shubham.spendtracker.ui.HomeScreen
 import com.shubham.spendtracker.ui.SpendTheme
 import com.shubham.spendtracker.ui.TransactionsScreen
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -130,6 +141,10 @@ class MainActivity : FragmentActivity() {
     // App lock: asks on a fresh start, and again after RELOCK_AFTER_MS away from the app.
     private var locked by mutableStateOf(false)
     private val lockTimer = LockTimer.shared
+
+    private data class PendingPdfPassword(val bytes: ByteArray, val name: String?, val wrongPassword: Boolean)
+    private var pendingPdf by mutableStateOf<PendingPdfPassword?>(null)
+    private var unlockingPdf by mutableStateOf(false)
 
     // The app's theme decides the status/navigation bar icon colour. The splash screen and the
     // fingerprint dialog can reset it when they close, so it's re-applied after each of those.
@@ -581,6 +596,57 @@ class MainActivity : FragmentActivity() {
                         onSave = { actions.addPayment(it); addingPayment = false },
                     )
                 }
+                pendingPdf?.let { pending ->
+                    if (!locked) {
+                        var password by remember(pending) { mutableStateOf("") }
+                        fun submit() {
+                            if (unlockingPdf || password.isEmpty()) return
+                            unlockingPdf = true
+                            val entered = password
+                            app.appScope.launch {
+                                importStatementBytes(pending.bytes, pending.name, entered)
+                                withContext(Dispatchers.Main) { unlockingPdf = false }
+                            }
+                        }
+                        AlertDialog(
+                            onDismissRequest = { if (!unlockingPdf) pendingPdf = null },
+                            title = { Text("Unlock PDF statement") },
+                            text = {
+                                Column {
+                                    Text(
+                                        pending.name ?: "Enter this statement's PDF password. It stays on your device.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    OutlinedTextField(
+                                        value = password,
+                                        onValueChange = { password = it },
+                                        label = { Text("PDF password") },
+                                        singleLine = true,
+                                        enabled = !unlockingPdf,
+                                        isError = pending.wrongPassword,
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    if (pending.wrongPassword) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text("Incorrect password. Please try again.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = ::submit, enabled = password.isNotEmpty() && !unlockingPdf) {
+                                    Text(if (unlockingPdf) "Opening…" else "Unlock")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { pendingPdf = null }, enabled = !unlockingPdf) { Text("Cancel") }
+                            },
+                        )
+                    }
+                }
                 AnimatedVisibility(
                     visible = locked,
                     enter = fadeIn(tween(150)),
@@ -632,14 +698,25 @@ class MainActivity : FragmentActivity() {
 
     /** Reads a bank statement the user picked and adds the payments that aren't recorded yet. */
     private suspend fun importStatement(uri: Uri) {
-        val message = try {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("no stream")
-            val name = runCatching {
+        val (bytes, name) = try {
+            val data = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("no stream")
+            val displayName = runCatching {
                 contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
             }.getOrNull()
-            val statement = com.shubham.spendtracker.statement.StatementParser.parse(com.shubham.spendtracker.statement.SheetFile.read(bytes), name)
+            data to displayName
+        } catch (_: Exception) {
+            toast("Couldn't read the statement")
+            return
+        }
+        importStatementBytes(bytes, name, password = null)
+    }
+
+    private suspend fun importStatementBytes(bytes: ByteArray, name: String?, password: String?) {
+        val message = try {
+            val statement = com.shubham.spendtracker.statement.StatementParser.parse(com.shubham.spendtracker.statement.SheetFile.read(bytes, password), name)
             val plan = spendApp.repository.importStatement(statement)
             com.shubham.spendtracker.statement.StatementReminder.imported(this)
+            withContext(Dispatchers.Main) { pendingPdf = null }
             val added = plan.add.size
             val enriched = plan.enrich.size
             when {
@@ -647,9 +724,14 @@ class MainActivity : FragmentActivity() {
                 added == 0 -> "All ${plan.alreadyHere} payments were already here · updated $enriched with account or ref"
                 else -> "Added $added ${if (added == 1) "payment" else "payments"} from your ${plan.bank ?: "bank"} statement · ${plan.alreadyHere} were already here"
             }
+        } catch (e: com.shubham.spendtracker.statement.PdfPasswordRequired) {
+            withContext(Dispatchers.Main) { pendingPdf = PendingPdfPassword(bytes, name, e.wrongPassword) }
+            return
         } catch (e: IllegalArgumentException) {
+            withContext(Dispatchers.Main) { pendingPdf = null }
             e.message ?: "That file isn't a statement this app can read"
         } catch (e: Exception) {
+            withContext(Dispatchers.Main) { pendingPdf = null }
             "Couldn't read the statement"
         }
         toast(message)

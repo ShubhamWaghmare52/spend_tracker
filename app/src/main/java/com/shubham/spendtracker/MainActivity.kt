@@ -14,6 +14,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import com.shubham.spendtracker.ui.LocalAppLocked
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import com.shubham.spendtracker.data.AppSettings
@@ -64,6 +75,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -250,7 +263,7 @@ class MainActivity : FragmentActivity() {
 
                 val dailyLimit by DailyLimit.limit(context).collectAsStateWithLifecycle()
                 val lowBalance by LowBalance.threshold(context).collectAsStateWithLifecycle()
-                var addingPayment by remember { mutableStateOf(false) }
+                var addingPayment by rememberSaveable { mutableStateOf(false) }
                 val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
                     alertsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
                     if (!granted) Toast.makeText(context, "Alerts stay off until you allow notifications", Toast.LENGTH_LONG).show()
@@ -336,7 +349,23 @@ class MainActivity : FragmentActivity() {
                 val showContent = !locked || introPlayed
                 CompositionLocalProvider(LocalAppLocked provides locked) {
                 Box(Modifier.fillMaxSize()) {
-                if (showContent) Scaffold(
+                // Foldables (unfolded), tablets and landscape: tabs move to a side rail and content
+                // stays a readable width in the middle instead of stretching edge to edge.
+                val wide = LocalConfiguration.current.screenWidthDp >= 600
+                val showRail = wide && page == Page.MAIN
+                if (showContent) Row(Modifier.fillMaxSize()) {
+                if (showRail) {
+                    NavigationRail(Modifier.padding(top = 8.dp)) {
+                        NavigationRailItem(tab == TAB_OVERVIEW, { tab = TAB_OVERVIEW }, { Icon(Icons.Filled.Home, null) }, label = { Text("Overview") })
+                        NavigationRailItem(tab == TAB_PAYMENTS, { tab = TAB_PAYMENTS }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Payments") })
+                        NavigationRailItem(tab == TAB_SPLITS, { tab = TAB_SPLITS }, { Icon(AppIcons.Group, null) }, label = { Text("Splits") })
+                        NavigationRailItem(tab == TAB_BUDGETS, { tab = TAB_BUDGETS }, { Icon(AppIcons.PieChart, null) }, label = { Text("Budgets") })
+                    }
+                }
+                Scaffold(
+                    modifier = Modifier.weight(1f).then(
+                        if (showRail) Modifier.consumeWindowInsets(WindowInsets.systemBars.only(WindowInsetsSides.Start)) else Modifier,
+                    ),
                     topBar = {
                         TopAppBar(
                             title = {
@@ -392,7 +421,7 @@ class MainActivity : FragmentActivity() {
                         }
                     },
                     bottomBar = {
-                        if (page == Page.MAIN) {
+                        if (page == Page.MAIN && !wide) {
                             NavigationBar {
                                 NavigationBarItem(tab == TAB_OVERVIEW, { tab = TAB_OVERVIEW }, { Icon(Icons.Filled.Home, null) }, label = { Text("Overview") })
                                 NavigationBarItem(tab == TAB_PAYMENTS, { tab = TAB_PAYMENTS }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Payments") })
@@ -416,7 +445,8 @@ class MainActivity : FragmentActivity() {
                         },
                         label = "page",
                     ) { (shownPage, shownTab) ->
-                        val m = Modifier.padding(padding)
+                        val m = Modifier.padding(padding).fillMaxSize()
+                            .wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 720.dp)
                         when {
                             shownPage == Page.SORT -> SortScreen(txns, setCategory, m)
                             shownPage == Page.MAIN && shownTab == TAB_BUDGETS -> BudgetsScreen(
@@ -519,6 +549,7 @@ class MainActivity : FragmentActivity() {
                             else -> TransactionsScreen(txns, splits, actions, m)
                         }
                     }
+                }
                 }
                 var lastCrash by remember { mutableStateOf(CrashReporter.pendingCrash(context)) }
                 lastCrash?.let { crash ->

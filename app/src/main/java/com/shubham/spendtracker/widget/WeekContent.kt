@@ -17,6 +17,8 @@ data class WeekContent(
     val levels: List<DailyLimit.Level>,
     /** Which bar is today, 0 = Sunday. */
     val today: Int,
+    /** Each day's amount for above its bar on a big widget; blank for no spending or when hidden. */
+    val labels: List<String> = List(DAYS) { "" },
 ) {
     companion object {
         const val DAYS = 7
@@ -40,7 +42,8 @@ data class WeekContent(
                 levels[today] == DailyLimit.Level.OVER -> "Today ${rupees(todaySpent)} · over limit"
                 else -> "Today ${rupees(todaySpent)} · ${rupees(limitPaise - todaySpent)} left"
             }
-            return WeekContent(rupees(daySpent.sum()), detail, bars, levels, today)
+            val labels = daySpent.map { if (it > 0) rupees(it) else "" }
+            return WeekContent(rupees(daySpent.sum()), detail, bars, levels, today, labels)
         }
     }
 }

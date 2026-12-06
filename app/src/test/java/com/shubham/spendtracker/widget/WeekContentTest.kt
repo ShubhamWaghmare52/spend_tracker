@@ -17,6 +17,7 @@ class WeekContentTest {
         assertEquals(DailyLimit.Level.OVER, w.levels[2])
         assertEquals(DailyLimit.Level.NEAR, w.levels[3])
         assertEquals("Today ₹450 · ₹50 left", w.detail)
+        assertEquals(listOf("₹200", "", "₹600", "₹450", "", "", ""), w.labels)
     }
 
     @Test fun withoutALimitTheDetailIsJustToday() {
@@ -42,6 +43,7 @@ class WeekContentTest {
             assertEquals("₹••••", w.amount)
             assertFalse(w.detail.contains("₹"))
             assertTrue(w.bars.all { it == 0f })
+            assertTrue(w.labels.all { it.isEmpty() })
             assertTrue(w.levels.all { it == DailyLimit.Level.OK })
         }
     }

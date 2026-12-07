@@ -107,4 +107,50 @@ class TransactionRepositoryTest {
         assertEquals(2, added)
         assertEquals(listOf(Categorizer.SELF, Categorizer.SELF), repo.allOnce().map { it.category })
     }
+
+    @Test fun repairRemovesFlippedStatementRowsAndRestoresFalseSelfTransfers() = runBlocking {
+        // Real BoB debit on Nov 13 + broken pre-fix flipped CREDIT statement row on same account & ref.
+        val novSms = Transaction(
+            amountPaise = 500000, type = TxnType.DEBIT, merchant = "Neetawaghmare", accountLast4 = "1319",
+            source = TxnSource.SMS, sourceApp = "JD-BOBSMS-S", timestamp = 1_794_576_678_000L,
+            upiRef = "631745846441", category = Categorizer.SELF, rawText = "bob debit",
+        )
+        val brokenStmtCredit = Transaction(
+            amountPaise = 500000, type = TxnType.CREDIT, merchant = "neetawaghma", accountLast4 = "1319",
+            source = TxnSource.STATEMENT, sourceApp = "Statement: Bank", timestamp = 1_794_576_678_000L,
+            upiRef = "631745846441", category = Categorizer.SELF, rawText = "Bank statement, 2026-11-13: UPI/631745846441/...",
+        )
+        // Dec 7 debit to Neetawaghmare that got poisoned as Self transfer by markPaymentsToOwnPayees.
+        val dec7Debit = Transaction(
+            amountPaise = 330000, type = TxnType.DEBIT, merchant = "Neetawaghmare", accountLast4 = "1319",
+            source = TxnSource.SMS, sourceApp = "JD-BOBSMS-S", timestamp = 1_796_657_220_000L,
+            upiRef = "634120000001", category = Categorizer.SELF, rawText = "bob debit dec 7",
+        )
+        // Real cross-account self transfer (BoB -> HDFC) on Dec 3 must remain Self transfer.
+        val realOut = Transaction(
+            amountPaise = 330000, type = TxnType.DEBIT, merchant = "Waghmareshubham", accountLast4 = "1319",
+            source = TxnSource.SMS, sourceApp = "JD-BOBSMS-S", timestamp = 1_796_237_940_000L,
+            upiRef = "633700000001", category = Categorizer.SELF, rawText = "bob to hdfc",
+        )
+        val realIn = Transaction(
+            amountPaise = 330000, type = TxnType.CREDIT, merchant = "*am", accountLast4 = "4842",
+            source = TxnSource.SMS, sourceApp = "AD-HDFCBK-S", timestamp = 1_796_237_945_000L,
+            upiRef = "633700000001", category = Categorizer.SELF, rawText = "hdfc from bob",
+        )
+
+        val dao = db.transactions()
+        listOf(novSms, brokenStmtCredit, dec7Debit, realOut, realIn).forEach { dao.insert(it) }
+
+        val fixed = repo.repairStatementSelfTransfers()
+        assertEquals(3, fixed) // 1 broken statement row deleted + 2 false Self transfers restored
+
+        val rows = repo.allOnce().sortedBy { it.timestamp }
+        assertEquals(4, rows.size)
+        assertEquals(Categorizer.OTHER, rows.first { it.upiRef == "631745846441" }.category)
+        assertEquals(Categorizer.OTHER, rows.first { it.upiRef == "634120000001" }.category)
+        assertEquals(listOf(Categorizer.SELF, Categorizer.SELF), rows.filter { it.upiRef == "633700000001" }.map { it.category })
+
+        // Re-ingesting a same-account opposite-type row must not pair as Self transfer anymore.
+        assertEquals(emptyList<Transaction>(), com.shubham.spendtracker.parser.Deduper.selfTransferPair(listOf(novSms, brokenStmtCredit)))
+    }
 }

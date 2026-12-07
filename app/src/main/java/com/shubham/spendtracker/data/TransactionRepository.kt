@@ -270,6 +270,92 @@ class TransactionRepository(private val dao: TransactionDao) {
         count
     }
 
+    /**
+     * Cleans up broken statement rows left by pre-fix PDF imports (flipped debit/credit or unknown-bank
+     * duplicates sharing the same account and UPI ref) and restores categories on payments that were
+     * falsely marked [Categorizer.SELF] because of them. Returns how many rows were repaired or removed.
+     */
+    suspend fun repairStatementSelfTransfers(): Int = ingestLock.withLock {
+        val all = dao.all()
+        val toDelete = linkedSetOf<Transaction>()
+
+        val byRef = all.filter { it.upiRef != null }.groupBy { it.upiRef!! }
+        for ((_, group) in byRef) {
+            if (group.size < 2) continue
+            for (s in group) {
+                if (s.source != TxnSource.STATEMENT || s in toDelete) continue
+                val unknownBank = s.sourceApp == "${BankStatement.SOURCE_PREFIX}${BankStatement.UNKNOWN_BANK}"
+                val opposite = group.firstOrNull { o ->
+                    o.id != s.id && o !in toDelete && o.amountPaise == s.amountPaise && o.type != s.type && Deduper.sameAccount(s, o)
+                }
+                if (opposite != null) {
+                    val otherUnknown = opposite.sourceApp == "${BankStatement.SOURCE_PREFIX}${BankStatement.UNKNOWN_BANK}"
+                    val keepOther = opposite.source != TxnSource.STATEMENT ||
+                        (unknownBank && !otherUnknown) ||
+                        (s.sourceApp == opposite.sourceApp && s.id < opposite.id)
+                    if (keepOther) {
+                        toDelete += s
+                        continue
+                    }
+                }
+                if (unknownBank) {
+                    val dup = group.firstOrNull { o ->
+                        o.id != s.id && o !in toDelete && o.amountPaise == s.amountPaise && o.type == s.type && Deduper.sameAccount(s, o)
+                    }
+                    if (dup != null) toDelete += s
+                }
+            }
+        }
+
+        val unknownPrefix = "${BankStatement.SOURCE_PREFIX}${BankStatement.UNKNOWN_BANK}"
+        val zone = java.time.ZoneId.systemDefault()
+        fun dayOf(t: Transaction) = java.time.Instant.ofEpochMilli(t.timestamp).atZone(zone).toLocalDate()
+        val namedStatements = all.filter { it.source == TxnSource.STATEMENT && it.sourceApp != unknownPrefix && it !in toDelete }
+        for (s in all) {
+            if (s in toDelete || s.source != TxnSource.STATEMENT || s.sourceApp != unknownPrefix) continue
+            val matchedNamed = namedStatements.any { o ->
+                o.amountPaise == s.amountPaise && o.type == s.type &&
+                    (s.accountLast4 == null || o.accountLast4 == null || s.accountLast4 == o.accountLast4) &&
+                    dayOf(s) == dayOf(o)
+            }
+            if (matchedNamed) toDelete += s
+        }
+
+        if (toDelete.isNotEmpty()) dao.deleteAll(toDelete.toList())
+
+        val remaining = dao.all()
+        val remByRef = remaining.filter { it.upiRef != null }.groupBy { it.upiRef!! }
+        val genuinePairs = remByRef.values.flatMap { Deduper.selfTransferPair(it) }.map { it.id }.toSet()
+
+        val genuineSelf = mutableListOf<Transaction>()
+        for (r in remaining) {
+            if (r.category != Categorizer.SELF) continue
+            val keep = when {
+                r.id in genuinePairs -> true
+                Categorizer.isCardBillPayment(r.type, r.rawText) -> true
+                r.source == TxnSource.MANUAL -> true
+                r.merchant == null -> true
+                r.source == TxnSource.STATEMENT && r.type == TxnType.CREDIT -> true
+                r.type == TxnType.DEBIT && Categorizer.merchantKey(r.merchant)?.let { dao.merchantCategory(it) } == Categorizer.SELF -> true
+                else -> false
+            }
+            if (keep) genuineSelf += r
+        }
+        val genuineIds = genuineSelf.map { it.id }.toSet()
+        val genuineOwn = Categorizer.ownPayees(genuineSelf)
+
+        var fixed = toDelete.size
+        for (r in remaining) {
+            if (r.category != Categorizer.SELF || r.id in genuineIds) continue
+            val restored = Categorizer.categorize(r.type, r.merchant, r.rawText, genuineOwn)
+            if (restored != r.category) {
+                dao.update(r.copy(category = restored))
+                fixed++
+            }
+        }
+        return fixed
+    }
+
     /** Remembers [name] for the UPI ID [vpa] and shows it on past payments still named by the ID. */
     private suspend fun learnPayee(vpa: String, name: String) {
         if (dao.payeeName(vpa) != name) dao.savePayeeName(PayeeName(vpa, name))

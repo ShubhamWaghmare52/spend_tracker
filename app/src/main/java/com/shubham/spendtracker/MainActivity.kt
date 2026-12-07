@@ -222,6 +222,7 @@ class MainActivity : FragmentActivity() {
         }
         if (hasSms(this)) backfillOnce(this)
         removeCopiesOnce(this)
+        repairStatementSelfTransfersOnce(this)
 
         setContent {
             val themeMode = AppSettings.values(this).collectAsStateWithLifecycle().value?.theme ?: AppSettings.ThemeMode.SYSTEM
@@ -775,6 +776,8 @@ class MainActivity : FragmentActivity() {
         private const val KEY_PARSER_VERSION = "parser_version"
         private const val KEY_COPIES_REPAIRED = "copies_repaired"
         private const val COPIES_REPAIR = 1
+        private const val KEY_STATEMENT_REPAIRED = "statement_self_repaired"
+        private const val STATEMENT_REPAIR = 1
         private const val SPLASH_MIN_MS = 750L
         private const val SPLASH_EXIT_MS = 320L
         private const val SMS_PROMPT_SKIPPED_MS = 500L
@@ -807,6 +810,23 @@ class MainActivity : FragmentActivity() {
                 prefs.edit().putInt(KEY_COPIES_REPAIRED, COPIES_REPAIR).apply()
                 if (removed > 0) withContext(Dispatchers.Main) {
                     Toast.makeText(context, "Removed $removed payments that were counted twice", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        /**
+         * Once per install: removes broken statement rows from pre-fix PDF imports and restores
+         * payments that were falsely marked Self transfer because of them.
+         */
+        fun repairStatementSelfTransfersOnce(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getInt(KEY_STATEMENT_REPAIRED, 0) >= STATEMENT_REPAIR) return
+            val app = context.spendApp
+            app.appScope.launch {
+                val fixed = app.repository.repairStatementSelfTransfers()
+                prefs.edit().putInt(KEY_STATEMENT_REPAIRED, STATEMENT_REPAIR).apply()
+                if (fixed > 0) {
+                    com.shubham.spendtracker.widget.SpendWidget.refresh(context)
                 }
             }
         }

@@ -1,6 +1,8 @@
 package com.shubham.spendtracker.parser
 
 import com.shubham.spendtracker.data.Transaction
+import com.shubham.spendtracker.statement.BankStatement
+import com.shubham.spendtracker.ui.bankName
 
 /**
  * One payment usually shows up twice: a bank SMS and a UPI-app notification.
@@ -78,14 +80,33 @@ object Deduper {
 
     /**
      * Rows sharing one UPI ref that include both a debit and a credit of the same amount are
-     * money moving between the user's own accounts. Returns those rows, or empty.
+     * money moving between the user's own accounts — provided they aren't both on the same account
+     * (e.g. a statement line whose direction was misread alongside the SMS for that payment).
+     * Returns those rows, or empty.
      */
     fun selfTransferPair(sameRef: List<Transaction>): List<Transaction> {
         val debits = sameRef.filter { it.type == TxnType.DEBIT }
         val credits = sameRef.filter { it.type == TxnType.CREDIT }
-        val matched = debits.filter { d -> credits.any { it.amountPaise == d.amountPaise } }
+        val matched = debits.filter { d -> credits.any { c -> c.amountPaise == d.amountPaise && !sameAccount(d, c) } }
         if (matched.isEmpty()) return emptyList()
-        return matched + credits.filter { c -> matched.any { it.amountPaise == c.amountPaise } }
+        return matched + credits.filter { c -> matched.any { d -> d.amountPaise == c.amountPaise && !sameAccount(d, c) } }
+    }
+
+    internal fun bankOf(t: Transaction): String? =
+        if (t.sourceApp.startsWith(BankStatement.SOURCE_PREFIX)) {
+            t.sourceApp.removePrefix(BankStatement.SOURCE_PREFIX).takeIf { it != BankStatement.UNKNOWN_BANK }
+        } else {
+            bankName(t.sourceApp)
+        }
+
+    internal fun sameAccount(a: Transaction, b: Transaction): Boolean {
+        if (a.source != TxnSource.STATEMENT && b.source != TxnSource.STATEMENT) return false
+        val bankA = bankOf(a)
+        val bankB = bankOf(b)
+        if (bankA != null && bankB != null && bankA != bankB) return false
+        if (a.accountLast4 != null && b.accountLast4 != null && a.accountLast4 != b.accountLast4) return false
+        return (bankA != null && bankA == bankB) ||
+            (a.accountLast4 != null && a.accountLast4 == b.accountLast4)
     }
 
     /** A bank SMS row that a UPI app's notification was merged into ("JD-BOBSMS-S + Google Pay"). */

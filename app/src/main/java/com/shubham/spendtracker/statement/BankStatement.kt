@@ -371,7 +371,10 @@ object Narration {
             }
             // Bank of Baroda: UPI/<12-digit-ref>/<HH:MM:SS>/UPI/<payee_or_vpa>[/<remark>]
             slashTokens.size >= 5 && slashTokens[0].equals("UPI", true) && twelveDigits.matches(slashTokens[1]) && slashTokens[3].equals("UPI", true) -> {
-                Reading(slashTokens[4].ifBlank { null }, slashTokens[1], null)
+                val payee = slashTokens[4].ifBlank { null }
+                val remark = slashTokens.drop(5).joinToString(" ").trim()
+                val hint = if (line.type == TxnType.DEBIT && !isHolder(payee, holder)) Categorizer.ruleCategory(remark) else null
+                Reading(payee, slashTokens[1], hint)
             }
             // Bank of Baroda card/POS: PRCR/<MERCHANT>/<CITY_OR_PHONE>
             upper.startsWith("PRCR/") -> Reading(slashTokens.getOrNull(1)?.ifBlank { null }, null, null)

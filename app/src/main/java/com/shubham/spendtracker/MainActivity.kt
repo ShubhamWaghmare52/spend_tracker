@@ -124,8 +124,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.ImeAction
@@ -145,6 +147,7 @@ class MainActivity : FragmentActivity() {
     private data class PendingPdfPassword(val bytes: ByteArray, val name: String?, val wrongPassword: Boolean)
     private var pendingPdf by mutableStateOf<PendingPdfPassword?>(null)
     private var unlockingPdf by mutableStateOf(false)
+    private var importingStatementName by mutableStateOf<String?>(null)
 
     // The app's theme decides the status/navigation bar icon colour. The splash screen and the
     // fingerprint dialog can reset it when they close, so it's re-applied after each of those.
@@ -588,6 +591,27 @@ class MainActivity : FragmentActivity() {
                         )
                     }
                 }
+                if (importingStatementName != null && pendingPdf == null && !locked) {
+                    AlertDialog(
+                        onDismissRequest = {},
+                        title = { Text("Reading statement") },
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator()
+                                Spacer(Modifier.width(16.dp))
+                                Column {
+                                    Text(importingStatementName.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        "Extracting and matching payments on your device…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {},
+                    )
+                }
                 if (addingPayment && !locked) {
                     AddPaymentDialog(
                         initial = ManualPayment(TxnType.DEBIT, 0, null, System.currentTimeMillis()),
@@ -698,13 +722,16 @@ class MainActivity : FragmentActivity() {
 
     /** Reads a bank statement the user picked and adds the payments that aren't recorded yet. */
     private suspend fun importStatement(uri: Uri) {
+        withContext(Dispatchers.Main) { importingStatementName = "statement" }
         val (bytes, name) = try {
             val data = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("no stream")
             val displayName = runCatching {
                 contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
             }.getOrNull()
+            if (displayName != null) withContext(Dispatchers.Main) { importingStatementName = displayName }
             data to displayName
         } catch (_: Exception) {
+            withContext(Dispatchers.Main) { importingStatementName = null }
             toast("Couldn't read the statement")
             return
         }
@@ -733,6 +760,8 @@ class MainActivity : FragmentActivity() {
         } catch (e: Exception) {
             withContext(Dispatchers.Main) { pendingPdf = null }
             "Couldn't read the statement"
+        } finally {
+            withContext(Dispatchers.Main) { importingStatementName = null }
         }
         toast(message)
     }

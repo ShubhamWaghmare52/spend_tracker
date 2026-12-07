@@ -118,6 +118,16 @@ class PdfStatementTest {
         val food = Narration.read(line("UPI/604318635444/00:40:14/UPI/7620174431@pz/briya"), holder, "Bank of Baroda")
         assertEquals("7620174431@pz", food.payee)
         assertEquals("604318635444", food.upiRef)
+        assertEquals("Food", food.category)
+
+        // Personal truncated/new handles become Transfers, whereas QR merchant handles remain Other.
+        assertEquals(Categorizer.TRANSFERS, Categorizer.categorize(TxnType.DEBIT, "7620174431@pz", ""))
+        assertEquals(Categorizer.TRANSFERS, Categorizer.categorize(TxnType.DEBIT, "vijaywaghmare2002@o", ""))
+        assertEquals(Categorizer.TRANSFERS, Categorizer.categorize(TxnType.DEBIT, "9876543210@ptys", ""))
+        assertEquals(Categorizer.OTHER, Categorizer.categorize(TxnType.DEBIT, "q897630098@ybl", ""))
+        assertEquals(Categorizer.OTHER, Categorizer.categorize(TxnType.DEBIT, "paytmqr281005@ptys", ""))
+        assertEquals(Categorizer.OTHER, Categorizer.categorize(TxnType.DEBIT, "vyapar.123456@hdfc", ""))
+        assertEquals(Categorizer.OTHER, Categorizer.categorize(TxnType.DEBIT, "gpay-11111111111@okbizaxi", ""))
 
         val metro = Narration.read(line("UPI/571268327374/18:49:13/UPI/punemetroccadrandro"), holder, "Bank of Baroda")
         assertEquals("Travel", Categorizer.categorize(TxnType.DEBIT, metro.payee, ""))

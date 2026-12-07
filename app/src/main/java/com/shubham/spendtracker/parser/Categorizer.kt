@@ -13,7 +13,8 @@ object Categorizer {
 
     private val rules: List<Pair<String, List<String>>> = listOf(
         "Food" to listOf("swiggy", "upiswiggy", "zomato", "eatsure", "eatclub", "domino", "pizza", "mcdonald", "kfc", "burger", "starbucks",
-            "cafe", "restaurant", "hotel", "chai", "bakery", "bekery", "dhaba", "biryani", "haldiram", "tea", "latte", "icecream", "ice cream", "sweet",
+            "cafe", "restaurant", "hotel", "chai", "bakery", "bekery", "dhaba", "biryani", "briya", "breakfast", "lunch", "dinner", "snacks",
+            "coffee", "haldiram", "tea", "latte", "icecream", "ice cream", "sweet",
             "pohe", "momos", "chicken", "chiken", "bhelpuri", "bhellpuri", "wadewale", "misal", "vadapav", "foodmood", "avenuefood"),
         "Groceries" to listOf("blinkit", "zepto", "instamart", "bigbasket", "dmart", "pinedmart", "innovdmart", "jiomart", "grofers", "kirana",
             "reliance fresh", "more retail", "nature", "milk", "dairy", "vegetable", "dudh",
@@ -44,8 +45,14 @@ object Categorizer {
 
     val all: List<String> = rules.map { it.first } + listOf(CASH, TRANSFERS, SELF, INCOME, OTHER)
 
-    // VPAs like 9876543210@ybl or rahul.sharma@okaxis are usually people, not shops.
-    private val personVpa = Regex("""^(\d{10}|[a-z]+[._]?[a-z]*\d{0,4})@(ybl|ibl|axl|okaxis|okhdfcbank|okicici|oksbi|paytm|apl|upi)$""")
+    // VPAs like 9876543210@ybl, 7620174431@pz, rahul.sharma@okaxis (or truncated BoB handles like @ok, @o, @ptys) are usually people.
+    private val personVpaLocal = Regex("""^(?:\d{10}|[a-z][a-z0-9._-]*)$""")
+    private val merchantQrLocal = Regex("""^(?:q\d{4,}|gpay-|paytmqr|vyapar\.|bharatpe\.|getepay\.|mswipe\.|mab\.|ezetap\.|pinelabs\.)""")
+    private val personalVpaDomain = Regex(
+        """^(?:ybl|ibl|axl|paytm|apl|upi|pz|p|o|ok|ok(?:axis|hdfcbank|icici|sbi|hdf|a|i|s)|""" +
+            """pt(?:yes|hdfc|axis|sbi|ys|y|yb|ybl)|hdfcba(?:nk)?|ici(?:ci)?|kotakban(?:k)?|""" +
+            """barodam(?:pay)?|hsbc|fbl|jsb|superyes|naviaxis|sliceaxis|idfcbank|mahb|timecosm|)$""",
+    )
 
     // Paying the card bill from the bank: the card purchases were already counted when made.
     // Paying the card *bill*: "bill"/"dues" next to the card, or money sent "towards" the card.
@@ -77,8 +84,14 @@ object Categorizer {
         if (isOwnPayee(merchant, ownPayees)) return SELF
         // Match the payee only; raw SMS text has words like "current" or "bill" that mislead.
         val haystack = merchant?.lowercase() ?: return OTHER
-        rules.firstOrNull { (_, keys) -> keys.any { keyMatches(it, haystack) } }?.let { return it.first }
+        ruleCategory(haystack)?.let { return it }
         return if (looksLikePerson(merchant)) TRANSFERS else OTHER
+    }
+
+    /** Category from merchant/remark keywords alone, or null when nothing matches. */
+    fun ruleCategory(text: String?): String? {
+        val haystack = text?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+        return rules.firstOrNull { (_, keys) -> keys.any { keyMatches(it, haystack) } }?.first
     }
 
     // Short keys must be whole words ("chai" must not match "CHAITANYA"); longer ones may prefix ("olacabs").
@@ -103,13 +116,21 @@ object Categorizer {
     // "M S SHEETAL FOODS", "M/S ANKIT …": Messrs, i.e. a firm.
     private val messrs = Regex("""^m\s*/?\s*s\b""", RegexOption.IGNORE_CASE)
 
-    // Google Pay's personal handles (name@okaxis etc.); shops mostly use other handles.
-    private val personalHandle = Regex("""^[a-z][a-z0-9._-]*@ok(axis|hdfcbank|icici|sbi)$""")
-
     /** Whether a payee looks like a person ("RAHUL SHARMA", rahul.s@okaxis) rather than a business. */
     fun looksLikePerson(merchant: String?): Boolean {
         val m = merchant?.trim() ?: return false
-        if ('@' in m) return personVpa.matches(m.lowercase()) || personalHandle.matches(m.lowercase())
+        if ('@' in m) {
+            val lower = m.lowercase()
+            val at = lower.indexOf('@')
+            if (at <= 0) return false
+            val local = lower.substring(0, at)
+            val domain = lower.substring(at + 1)
+            if (domain.startsWith("okbiz") || merchantQrLocal.containsMatchIn(local)) return false
+            if (ruleCategory(local) != null) return false
+            if (businessWords.any { w -> keyMatches(w, local) }) return false
+            if (!personalVpaDomain.matches(domain)) return false
+            return personVpaLocal.matches(local)
+        }
         if (!personName.matches(m) || messrs.containsMatchIn(m)) return false
         val words = m.lowercase().split(' ')
         if (words.any { it in businessWords }) return false

@@ -311,6 +311,106 @@ class PdfStatementTest {
         assertEquals("ZOMATO", Narration.read(stmt.lines.single(), null, stmt.bank).payee)
     }
 
+    @Test fun parsesAlternatingShadedAndUnshadedBobPdfWithFooterIfsc() {
+        val pdf = PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                fun rect(x: Float, y: Float, w: Float, h: Float) {
+                    cs.addRect(x, y, w, h)
+                    cs.stroke()
+                }
+                fun hLine(x0: Float, x1: Float, y: Float) {
+                    cs.moveTo(x0, y)
+                    cs.lineTo(x1, y)
+                    cs.stroke()
+                }
+                fun text(x: Float, y: Float, s: String) {
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 8f)
+                    cs.newLineAtOffset(x, y)
+                    cs.showText(s)
+                    cs.endText()
+                }
+                // Account holder & account number above table, without bank name in header.
+                text(31f, 790f, "MR. ASHA RAVI KULKARNI")
+                text(31f, 720f, "Statement of transactions in Savings Account 04350100021319 in INR")
+
+                // Ruled header row (y=680..700 in PDF coords, top-down ~142..162)
+                val cols = floatArrayOf(28f, 77f, 250f, 286f, 380f, 473f, 566f)
+                for (c in 0 until cols.lastIndex) rect(cols[c], 680f, cols[c + 1] - cols[c], 20f)
+                text(32f, 687f, "DATE")
+                text(80f, 687f, "NARRATION")
+                text(252f, 687f, "CHQ.NO.")
+                text(292f, 687f, "WITHDRAWAL (DR)")
+                text(392f, 687f, "DEPOSIT (CR)")
+                text(495f, 687f, "BALANCE")
+
+                // Row 1 (shaded/ruled): Opening Balance
+                for (c in 0 until cols.lastIndex) rect(cols[c], 660f, cols[c + 1] - cols[c], 20f)
+                text(32f, 667f, "01-11-2026")
+                text(80f, 667f, "Opening Balance")
+                text(520f, 667f, "244.09 Cr")
+
+                // Row 2 (unshaded, hLines only, wrapped VPA, right-aligned Deposit near Balance boundary)
+                hLine(28f, 566f, 660f)
+                hLine(28f, 566f, 636f)
+                text(32f, 648f, "01-11-2026")
+                text(80f, 650f, "UPI/667179276674/18:42:55/UPI/vijaywaghmar")
+                text(80f, 640f, "e2002@o")
+                text(448f, 648f, "500.00")
+                text(520f, 648f, "744.09 Cr")
+
+                // Row 3 (shaded/ruled): Withdrawal
+                for (c in 0 until cols.lastIndex) rect(cols[c], 616f, cols[c + 1] - cols[c], 20f)
+                text(32f, 623f, "02-11-2026")
+                text(80f, 623f, "UPI/667226617028/17:36:12/UPI/mcdonalds.27")
+                text(350f, 623f, "181.64")
+                text(520f, 623f, "562.45 Cr")
+
+                // Row 4 (unshaded, hLines only, right-aligned Withdrawal near Deposit boundary + split domain/UPI)
+                hLine(28f, 566f, 616f)
+                hLine(28f, 566f, 592f)
+                text(32f, 604f, "02-11-2026")
+                text(80f, 606f, "UPI/667212912312/17:37:20/UPI/pranjoti@oksb")
+                text(80f, 596f, "i/UPI")
+                text(354f, 604f, "156.44")
+                text(520f, 604f, "406.01 Cr")
+
+                // Row 5 (unshaded below last hLine, fallback to stream + alignRows)
+                text(32f, 578f, "13-11-2026")
+                text(80f, 580f, "UPI/631745846441/18:51:18/UPI/friend@okaxis")
+                text(354f, 578f, "50.00")
+                text(520f, 578f, "356.01 Cr")
+
+                // Footer IFSC table below main table
+                text(450f, 120f, "IFSC")
+                text(450f, 108f, "BARB0SHAHUP")
+            }
+            ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+        }
+
+        val stmt = StatementParser.parse(SheetFile.read(pdf), "statement.pdf")
+        assertEquals("Bank of Baroda", stmt.bank)
+        assertEquals("1319", stmt.last4)
+        assertEquals("ASHA RAVI KULKARNI", stmt.holder)
+        assertEquals(4, stmt.lines.size)
+
+        assertEquals(TxnType.CREDIT, stmt.lines[0].type)
+        assertEquals(50000L, stmt.lines[0].amountPaise)
+        assertEquals("UPI/667179276674/18:42:55/UPI/vijaywaghmare2002@o", stmt.lines[0].narration)
+
+        assertEquals(TxnType.DEBIT, stmt.lines[1].type)
+        assertEquals(18164L, stmt.lines[1].amountPaise)
+
+        assertEquals(TxnType.DEBIT, stmt.lines[2].type)
+        assertEquals(15644L, stmt.lines[2].amountPaise)
+        assertEquals("UPI/667212912312/17:37:20/UPI/pranjoti@oksbi/UPI", stmt.lines[2].narration)
+
+        assertEquals(TxnType.DEBIT, stmt.lines[3].type)
+        assertEquals(5000L, stmt.lines[3].amountPaise)
+    }
+
     @Test fun malformedOrBlankPdfExplainsWhyItCantBeRead() {
         val invalid = assertThrows(NotAStatement::class.java) { SheetFile.read("%PDF-1.7 ...".toByteArray()) }
         assertTrue(invalid.message!!.contains("PDF", ignoreCase = true))

@@ -70,21 +70,25 @@ object StatementParser {
             }
         }
         val headerTexts = rowHeaderTexts + verticalHeaderTexts
-        val bank = BankNames.find(headerTexts, fileName)
-        val last4 = headerTexts.firstNotNullOfOrNull { accountNo.find(it)?.groupValues?.get(1)?.filter(Char::isDigit)?.takeIf { d -> d.length >= 4 }?.takeLast(4) }
-        val holder = holderName(sheet, headerRow)
-
         val dateCol = cols.date!!
         val dayFirst = dayFirst(sheet, headerRow, dateCol)
-        data class Raw(val date: LocalDate, val narration: String, val ref: String?, val amount: Long, val type: TxnType?, val negative: Boolean, val balance: Long?)
+        data class Raw(val date: LocalDate, val narration: String, val ref: String?, val amount: Long, val type: TxnType?, val negative: Boolean, val balance: Long?, val sourceRow: Int)
         val raws = mutableListOf<Raw>()
+        val nonTxnRows = mutableListOf<Int>()
+        var openingBalance: Long? = null
         var lastUsed = -10
         for (r in headerRow + 1..sheet.lastRow) {
             val cells = sheet.rows[r] ?: continue
             val first = sheet.text(r, cells.keys.min())?.trim().orEmpty()
-            if (raws.isNotEmpty() && tableEnd.containsMatchIn(first)) break
+            if (raws.isNotEmpty() && tableEnd.containsMatchIn(first)) {
+                nonTxnRows += (r..sheet.lastRow).filter { sheet.rows[it] != null }
+                break
+            }
             val rowJoined = rowTexts(sheet, r).joinToString(" ")
-            if (pageChrome.containsMatchIn(rowJoined)) continue
+            if (pageChrome.containsMatchIn(rowJoined)) {
+                nonTxnRows += r
+                continue
+            }
             val date = Dates.parse(cells[dateCol], dayFirst)
             if (date == null) {
                 // A narration wrapped onto the next row, with nothing else on it.
@@ -93,6 +97,8 @@ object StatementParser {
                     val more = sheet.text(r, narrationCol)?.trim().orEmpty()
                     if (more.isNotEmpty()) raws[raws.lastIndex] = raws.last().copy(narration = PdfReader.joinWrapped(raws.last().narration, more))
                     lastUsed = r
+                } else {
+                    nonTxnRows += r
                 }
                 continue
             }
@@ -103,29 +109,62 @@ object StatementParser {
                 val out = Amounts.parse(cells[cols[Role.DEBIT]!!])?.first?.let(::abs)?.takeIf { it > 0 }
                 val inn = Amounts.parse(cells[cols[Role.CREDIT]!!])?.first?.let(::abs)?.takeIf { it > 0 }
                 when {
-                    out != null -> Raw(date, narration, ref, out, TxnType.DEBIT, false, balance)
-                    inn != null -> Raw(date, narration, ref, inn, TxnType.CREDIT, false, balance)
-                    else -> null
+                    out != null -> Raw(date, narration, ref, out, TxnType.DEBIT, false, balance, r)
+                    inn != null -> Raw(date, narration, ref, inn, TxnType.CREDIT, false, balance, r)
+                    else -> {
+                        if (raws.isEmpty() && balance != null && narration.contains("opening", ignoreCase = true)) {
+                            openingBalance = balance
+                        }
+                        null
+                    }
                 }
             } else {
                 val (value, hint) = Amounts.parse(cells[cols[Role.AMOUNT]!!]) ?: (0L to null)
                 val type = cols[Role.TYPE]?.let { Amounts.typeWord(sheet.text(r, it)) } ?: hint
-                if (value == 0L) null else Raw(date, narration, ref, abs(value), type, value < 0, balance)
+                if (value == 0L) null else Raw(date, narration, ref, abs(value), type, value < 0, balance, r)
             }
             if (raw != null) { raws += raw; lastUsed = r }
         }
         if (raws.isEmpty()) throw NotAStatement("This statement has no payments in it")
 
+        val bank = BankNames.find(headerTexts, fileName) ?: run {
+            val nonTxnSet = nonTxnRows.toSet()
+            val footerRows = nonTxnRows.map { r -> rowTexts(sheet, r).joinToString("  ") }.filter { it.isNotBlank() }
+            val footerPairs = nonTxnRows.flatMap { r ->
+                if ((r + 1) !in nonTxnSet) emptyList()
+                else (sheet.rows[r]?.keys ?: emptySet()).mapNotNull { c ->
+                    val label = sheet.text(r, c)?.trim()
+                    val value = sheet.text(r + 1, c)?.trim()
+                    if (!label.isNullOrBlank() && !value.isNullOrBlank()) "$label $value" else null
+                }
+            }
+            val ifscAdjacent = footerRows.zipWithNext { a, b -> if (a.contains("IFSC", ignoreCase = true)) "$a $b" else "" }.filter { it.isNotEmpty() }
+            BankNames.find(footerRows + footerPairs + ifscAdjacent, fileName)
+        }
+        val last4 = headerTexts.firstNotNullOfOrNull { accountNo.find(it)?.groupValues?.get(1)?.filter(Char::isDigit)?.takeIf { d -> d.length >= 4 }?.takeLast(4) }
+        val holder = holderName(sheet, headerRow)
+
         // Oldest first, whichever way the bank lists them.
-        val ordered = if (raws.first().date > raws.last().date) raws.reversed() else raws
+        val reversed = raws.first().date > raws.last().date
+        val ordered = if (reversed) raws.reversed() else raws
         // A total or a footer read as a date lands far from the rest: drop lines a year away from the middle.
         val middle = ordered[ordered.size / 2].date
         val kept = ordered.filter { abs(ChronoUnit.DAYS.between(middle, it.date)) <= 400 }
 
         val anyNegative = kept.any { it.negative }
         val lines = kept.mapIndexed { i, l ->
-            val type = l.type
-                ?: kept.getOrNull(i - 1)?.balance?.let { prev -> l.balance?.let { bal -> if (bal - prev == l.amount) TxnType.CREDIT else if (prev - bal == l.amount) TxnType.DEBIT else null } }
+            val prevBal = if (i == 0 && !reversed) openingBalance else kept.getOrNull(i - 1)?.balance
+            val balType = prevBal?.let { prev ->
+                l.balance?.let { bal ->
+                    when {
+                        prev + l.amount == bal && prev - l.amount != bal -> TxnType.CREDIT
+                        prev - l.amount == bal && prev + l.amount != bal -> TxnType.DEBIT
+                        else -> null
+                    }
+                }
+            }
+            val type = balType
+                ?: l.type
                 ?: if (anyNegative) (if (l.negative) TxnType.DEBIT else TxnType.CREDIT) else TxnType.DEBIT
             StatementLine(l.date, l.narration, l.ref, l.amount, type, l.balance)
         }

@@ -50,6 +50,7 @@ object StatementImport {
                 ?: ref?.let { r -> existing.firstOrNull { it.id !in used && it.upiRef == r && it.type == line.type } }
                 ?: onAccount
                     .filter { it.id !in used && it.amountPaise == line.amountPaise && it.type == line.type }
+                    .filter { ref == null || it.upiRef == null || it.upiRef == ref }
                     .filter { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) <= 1 }
                     .minByOrNull { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) }
             if (hit != null) {

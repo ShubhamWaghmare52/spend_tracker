@@ -97,4 +97,17 @@ class StatementImportTest {
         assertEquals("1234", plan.enrich.single().accountLast4)
         assertEquals("987654321012", plan.enrich.single().upiRef)
     }
+
+    @Test fun conflictingUpiRefsDoNotMatchAcrossAdjacentDays() {
+        val nov30 = LocalDate.of(2026, 11, 30)
+        val dec1 = LocalDate.of(2026, 12, 1)
+        val existingDec1 = recorded(1000, at(dec1, 14), ref = "633500000001")
+        val stmtNov30 = statement(line(1000, date = nov30, ref = "670000632420"))
+
+        val plan = StatementImport.plan(stmtNov30, listOf(existingDec1), zone)
+        assertEquals(0, plan.alreadyHere)
+        assertEquals(1, plan.add.size)
+        assertTrue(plan.enrich.isEmpty())
+        assertEquals("670000632420", plan.add.single().parsed.upiRef)
+    }
 }

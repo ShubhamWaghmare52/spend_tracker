@@ -319,49 +319,59 @@ object PdfReader {
 
         // Step A: Extract multi-column ruled table bands when bordered cells exist.
         val yCoords = snapValues(grid.hLines.map { it.y }, 2.5f)
-        for (i in 0 until yCoords.lastIndex) {
-            val yTop = yCoords[i]
-            val yBot = yCoords[i + 1]
-            if (yBot - yTop < 8f || yBot - yTop > 220f) continue
+        val bandCols = arrayOfNulls<List<Float>>(yCoords.size)
+        for (pass in 0..1) {
+            for (i in 0 until yCoords.lastIndex) {
+                if (bandCols[i] != null) continue
+                val yTop = yCoords[i]
+                val yBot = yCoords[i + 1]
+                if (yBot - yTop < 8f || yBot - yTop > 220f) continue
 
-            // Vertical dividers that span this row band (require >= 4 columns so header/summary cards stay line-by-line).
-            val vInBand = grid.vLines.filter { it.y0 <= yTop + 3f && it.y1 >= yBot - 3f }.map { it.x }
-            val colXs = snapValues(vInBand, 2.5f)
-            if (colXs.size < 5) continue
-            // Require horizontal borders to actually cover at least 60% of the band's width.
-            val spanW = colXs.last() - colXs.first()
-            if (spanW < 100f) continue
-            val topCov = grid.hLines.filter { abs(it.y - yTop) <= 2.5f && it.x1 >= colXs.first() && it.x0 <= colXs.last() }
-                .sumOf { (minOf(it.x1, colXs.last()) - maxOf(it.x0, colXs.first())).toDouble() }
-            val botCov = grid.hLines.filter { abs(it.y - yBot) <= 2.5f && it.x1 >= colXs.first() && it.x0 <= colXs.last() }
-                .sumOf { (minOf(it.x1, colXs.last()) - maxOf(it.x0, colXs.first())).toDouble() }
-            if (topCov < spanW * 0.5 && botCov < spanW * 0.5) continue
+                val colXs = if (pass == 0) {
+                    // Vertical dividers that span this row band (require >= 4 columns so header/summary cards stay line-by-line).
+                    val vInBand = grid.vLines.filter { it.y0 <= yTop + 3f && it.y1 >= yBot - 3f }.map { it.x }
+                    snapValues(vInBand, 2.5f).takeIf { it.size >= 5 }
+                } else {
+                    // Unshaded rows sandwiched between ruled rows in an alternating-row-shading table inherit their column dividers.
+                    listOfNotNull(bandCols.getOrNull(i - 1), bandCols.getOrNull(i + 1)).firstOrNull()
+                } ?: continue
 
-            val bandGlyphIndices = mutableListOf<Int>()
-            for (gIdx in glyphs.indices) {
-                if (consumedGlyph[gIdx]) continue
-                val g = glyphs[gIdx]
-                if (g.midY in (yTop - 1.5f)..(yBot + 1.5f) && g.midX in (colXs.first() - 2f)..(colXs.last() + 2f)) {
-                    bandGlyphIndices += gIdx
+                val spanW = colXs.last() - colXs.first()
+                if (spanW < 100f) continue
+                val topCov = grid.hLines.filter { abs(it.y - yTop) <= 2.5f && it.x1 >= colXs.first() && it.x0 <= colXs.last() }
+                    .sumOf { (minOf(it.x1, colXs.last()) - maxOf(it.x0, colXs.first())).toDouble() }
+                val botCov = grid.hLines.filter { abs(it.y - yBot) <= 2.5f && it.x1 >= colXs.first() && it.x0 <= colXs.last() }
+                    .sumOf { (minOf(it.x1, colXs.last()) - maxOf(it.x0, colXs.first())).toDouble() }
+                if (pass == 0 && topCov < spanW * 0.5 && botCov < spanW * 0.5) continue
+                if (pass == 1 && (topCov < spanW * 0.5 || botCov < spanW * 0.5)) continue
+
+                val bandGlyphIndices = mutableListOf<Int>()
+                for (gIdx in glyphs.indices) {
+                    if (consumedGlyph[gIdx]) continue
+                    val g = glyphs[gIdx]
+                    if (g.midY in (yTop - 1.5f)..(yBot + 1.5f) && g.midX in (colXs.first() - 2f)..(colXs.last() + 2f)) {
+                        bandGlyphIndices += gIdx
+                    }
                 }
-            }
-            if (bandGlyphIndices.isEmpty()) continue
+                if (bandGlyphIndices.isEmpty()) continue
 
-            val cells = mutableListOf<CellSpan>()
-            for (c in 0 until colXs.lastIndex) {
-                val cLeft = colXs[c]
-                val cRight = colXs[c + 1]
-                if (cRight - cLeft < 4f) continue
-                val cellGlyphs = bandGlyphIndices.map { glyphs[it] }.filter { it.midX in (cLeft - 1.5f)..(cRight + 1.5f) }
-                if (cellGlyphs.isEmpty()) continue
-                val joined = joinCellGlyphs(cellGlyphs)
-                if (joined.isNotEmpty()) {
-                    cells += CellSpan(cLeft, cRight - cLeft, joined)
+                val cells = mutableListOf<CellSpan>()
+                for (c in 0 until colXs.lastIndex) {
+                    val cLeft = colXs[c]
+                    val cRight = colXs[c + 1]
+                    if (cRight - cLeft < 4f) continue
+                    val cellGlyphs = bandGlyphIndices.map { glyphs[it] }.filter { it.midX in (cLeft - 1.5f)..(cRight + 1.5f) }
+                    if (cellGlyphs.isEmpty()) continue
+                    val joined = joinCellGlyphs(cellGlyphs)
+                    if (joined.isNotEmpty()) {
+                        cells += CellSpan(cLeft, cRight - cLeft, joined)
+                    }
                 }
-            }
-            if (cells.isNotEmpty()) {
-                bandGlyphIndices.forEach { consumedGlyph[it] = true }
-                rowRows += ((yTop + yBot) / 2f) to cells
+                if (cells.isNotEmpty()) {
+                    bandGlyphIndices.forEach { consumedGlyph[it] = true }
+                    bandCols[i] = colXs
+                    rowRows += ((yTop + yBot) / 2f) to cells
+                }
             }
         }
 
@@ -433,18 +443,16 @@ object PdfReader {
                 if (candCells.size > 2) break
                 val textJoined = candCells.joinToString(" ") { it.text }
                 if (looksLikeBreakLine(textJoined)) break
-                // Only merge lines that align inside an existing non-date column (or sole narrow narration line).
-                val mergedAny = candCells.all { c ->
-                    val target = row.indexOfFirst { abs(it.x - c.x) < 20f || (c.x in it.x..(it.x + it.width + 20f)) }
-                    target >= 0
-                }
-                if (mergedAny) {
-                    for (c in candCells) {
-                        val idx = row.indexOfFirst { abs(it.x - c.x) < 20f || (c.x in it.x..(it.x + it.width + 20f)) }
-                        if (idx >= 0) {
-                            val prev = row[idx]
-                            row[idx] = CellSpan(prev.x, maxOf(prev.width, c.width), joinWrapped(prev.text, c.text))
-                        }
+                // Only merge lines that align inside an existing column (pick closest overlap, not first padded hit).
+                val targets = candCells.map { findMergeTarget(row, it) }
+                if (targets.all { it >= 0 }) {
+                    for (j in candCells.indices) {
+                        val c = candCells[j]
+                        val idx = targets[j]
+                        val prev = row[idx]
+                        val newX = minOf(prev.x, c.x)
+                        val newRight = maxOf(prev.x + prev.width, c.x + c.width)
+                        row[idx] = CellSpan(newX, newRight - newX, joinWrapped(prev.text, c.text))
                     }
                     consumed[k] = true
                     prevY = candY
@@ -467,6 +475,25 @@ object PdfReader {
             if (!consumed[i]) out += visualLines[i]
         }
         return out
+    }
+
+    private fun findMergeTarget(row: List<CellSpan>, c: CellSpan): Int {
+        val cRight = c.x + c.width
+        val direct = row.indices.filter { idx ->
+            val it = row[idx]
+            abs(it.x - c.x) < 12f || maxOf(it.x, c.x) <= minOf(it.x + it.width, cRight) + 2f
+        }
+        if (direct.isNotEmpty()) {
+            return direct.minBy { idx ->
+                val it = row[idx]
+                val overlap = maxOf(0f, minOf(it.x + it.width, cRight) - maxOf(it.x, c.x))
+                -overlap + abs(it.x - c.x) * 0.1f
+            }
+        }
+        return row.indices
+            .filter { idx -> c.x in (row[idx].x - 10f)..(row[idx].x + row[idx].width + 12f) }
+            .minByOrNull { idx -> abs(row[idx].x - c.x) }
+            ?: -1
     }
 
     private fun hasHorizontalRuleBetween(hLines: List<HSeg>, yTop: Float, yBot: Float): Boolean {
@@ -575,9 +602,19 @@ object PdfReader {
             }
             val mapped = sortedMapOf<Int, String>()
             for (cell in nonBlank) {
-                val target = headerCols.indices.minBy { c ->
+                val cellRight = cell.x + cell.width
+                val overlapTarget = headerCols.indices
+                    .map { c ->
+                        val hc = headerCols[c]
+                        val ov = maxOf(0f, minOf(cellRight, hc.x + hc.width) - maxOf(cell.x, hc.x))
+                        c to ov
+                    }
+                    .filter { it.second > 0f }
+                    .maxWithOrNull(compareBy<Pair<Int, Float>> { it.second }.thenBy { -abs(cell.center - headerCols[it.first].center) })
+                    ?.first
+                val target = overlapTarget ?: headerCols.indices.minBy { c ->
                     val hc = headerCols[c]
-                    minOf(abs(cell.center - hc.center), abs(cell.x - hc.x))
+                    minOf(abs(cell.center - hc.center), abs(cell.x - hc.x), abs(cellRight - (hc.x + hc.width)))
                 }
                 val text = cell.text.trim()
                 val existing = mapped[target]
@@ -594,16 +631,24 @@ object PdfReader {
         return rows
     }
 
-    /** Joins wrapped table text, keeping split VPAs ("...@okhdf" + "c") intact without an artificial space. */
+    /** Joins wrapped table text, keeping split VPAs ("...@okhdf" + "c", "name" + "2002@o") intact without an artificial space. */
     internal fun joinWrapped(first: String, second: String): String {
         val a = first.trimEnd()
         val b = second.trimStart()
         if (a.isEmpty()) return b
         if (b.isEmpty()) return a
         val lastToken = a.substringAfterLast(' ')
-        val brokenMidToken = ('/' in lastToken || '@' in lastToken) &&
-            (' ' !in b) &&
-            (b.startsWith('-') || b.startsWith('@') || b.length <= 4 || lastToken.endsWith('@') || lastToken.endsWith('-'))
+        val brokenVpaOrPath = '/' in lastToken && !lastToken.endsWith('/') && ' ' !in b && (
+            b.startsWith('/') ||
+                ('@' !in lastToken && '@' in b) ||
+                ('@' in lastToken && '/' in b && b.substringBefore('/').let { it.length in 1..4 && it.all(Char::isLetterOrDigit) }) ||
+                (lastToken.startsWith("UPI/", ignoreCase = true) && '@' !in lastToken && b.all { it.isLowerCase() || it.isDigit() || it in "._-@" })
+            )
+        val brokenMidToken = brokenVpaOrPath || (
+            ('@' in lastToken || '/' in lastToken) &&
+                ' ' !in b &&
+                (b.startsWith('-') || b.startsWith('@') || b.length <= 4 || lastToken.endsWith('@') || lastToken.endsWith('-'))
+            )
         return if (brokenMidToken) a + b else "$a $b"
     }
 }

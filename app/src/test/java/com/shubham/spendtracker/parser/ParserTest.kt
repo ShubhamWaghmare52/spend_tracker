@@ -449,4 +449,12 @@ class StandingDebitDedupeTest {
         assertEquals(false, Categorizer.looksLikePerson("paytm.s22qrl8@pty"))
         assertEquals(true, Categorizer.looksLikePerson("paytm.rahul@ptys"))
     }
+
+    @Test fun vehicleDonationsAndBusinessCategories() {
+        assertEquals("Vehicle", Categorizer.categorize(TxnType.DEBIT, "YAMAHA SERVICE CENTRE", ""))
+        assertEquals("Vehicle", Categorizer.categorize(TxnType.DEBIT, "Kale Automotives", ""))
+        assertEquals("Donations", Categorizer.categorize(TxnType.DEBIT, "ST MARY CHURCH", ""))
+        assertEquals("Fuel", Categorizer.categorize(TxnType.DEBIT, "INDIAN OIL PETROL PUMP", ""))
+        assertEquals(true, "Business" in Categorizer.all)
+    }
 }

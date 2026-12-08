@@ -226,6 +226,9 @@ private val categoryColors = mapOf(
     "Entertainment" to Color(0xFFD9488F),
     "Loans & EMI" to Color(0xFFC23B4A),
     "Rent" to Color(0xFF8D6E63),
+    "Vehicle" to Color(0xFF3F8FC4),
+    "Donations" to Color(0xFFC77D9E),
+    "Business" to Color(0xFF5F7A8A),
     "Cash" to Color(0xFF6D8B74),
     "Transfers" to Color(0xFF78909C),
     "Income" to Color(0xFF2E8B57),
@@ -279,7 +282,7 @@ private val dayYearFmt = DateTimeFormatter.ofPattern("EEE d MMM yyyy")
 private val categoryEmojis = mapOf(
     "Food" to "🍔", "Groceries" to "🛒", "Shopping" to "🛍️", "Travel" to "🚕", "Fuel" to "⛽",
     "Bills & Recharge" to "💡", "Entertainment" to "🎬", "Health" to "💊", "Education" to "🎓",
-    "Subscriptions" to "🧾", "Loans & EMI" to "🏦", "Investments" to "📈", "Rent" to "🏠", "Cash" to "💵", "Transfers" to "👤", "Self transfer" to "🔁", "Income" to "💰",
+    "Subscriptions" to "🧾", "Loans & EMI" to "🏦", "Investments" to "📈", "Rent" to "🏠", "Vehicle" to "🏍️", "Donations" to "🙏", "Business" to "💼", "Cash" to "💵", "Transfers" to "👤", "Self transfer" to "🔁", "Income" to "💰",
 )
 
 fun categoryEmoji(category: String): String = categoryEmojis[category] ?: "💳"

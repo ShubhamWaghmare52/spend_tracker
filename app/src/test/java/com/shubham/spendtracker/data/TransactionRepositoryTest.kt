@@ -220,4 +220,21 @@ class TransactionRepositoryTest {
         repo.resolveTruncatedPayees()
         assertEquals("rushikeshkumbhar.r1", repo.allOnce().single { it.timestamp == ts + 2 }.merchant)
     }
+
+    @Test fun statementCopyOfSmsPaymentIsRemovedAndBackedUp() = runBlocking {
+        val dao = db.transactions()
+        val sms = row(11067, TxnType.CREDIT, null, "1319", TxnSource.SMS, "VM-BOBSMS-S", 5_000L, "657568605135", Categorizer.INCOME)
+        val copy = row(11067, TxnType.CREDIT, "vajreshbhiku@okicic", "1319", TxnSource.STATEMENT, "Statement: Bank of Baroda", 2_000L, "657568605135", Categorizer.INCOME)
+        // Same ref, other direction: the other half of a self transfer, which stays.
+        val otherHalf = row(11067, TxnType.DEBIT, "me", "4842", TxnSource.STATEMENT, "Statement: HDFC Bank", 2_500L, "657568605135", Categorizer.SELF)
+        dao.insert(sms); val copyId = dao.insert(copy); dao.insert(otherHalf)
+        dao.updateNote(copyId, "from Vajresh", null)
+        var backedUp: List<Transaction> = emptyList()
+        assertEquals(1, repo.removeStatementCopies { backedUp = it })
+        assertEquals(listOf(copyId), backedUp.map { it.id })
+        val left = repo.allOnce()
+        assertEquals(2, left.size)
+        assertEquals("from Vajresh", left.single { it.source == TxnSource.SMS }.note)
+        assertEquals(0, repo.removeStatementCopies())
+    }
 }

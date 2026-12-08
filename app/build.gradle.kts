@@ -25,8 +25,8 @@ android {
         applicationId = "com.shubham.spendtracker"
         minSdk = 26
         targetSdk = 36
-        versionCode = 27
-        versionName = "1.14.1"
+        versionCode = 28
+        versionName = "1.14.2"
     }
 
     signingConfigs {

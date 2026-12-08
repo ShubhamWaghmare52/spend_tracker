@@ -41,6 +41,12 @@ object Categorizer {
         "Investments" to listOf("zerodha", "groww", "upstox", "mutual fund", "sip", "indmoney", "kuvera", "coin",
             "mfautopay", "jioblackrock", "kfintech", "iccl", "bsestar"),
         "Rent" to listOf("rent", "nobroker", "housing", "maintenance", "society"),
+        // Bike or car: servicing, showroom, registration. After the rules above so fuel and loans keep theirs.
+        "Vehicle" to listOf("automotive", "automotives", "automobile", "automobiles", "yamaha", "royal enfield", "hero motocorp",
+            "bajaj auto", "tvs motor", "honda motorcycle", "service station", "tyres", "parivahan"),
+        "Donations" to listOf("donation", "charity", "church", "ministries", "temple", "gurudwara", "masjid", "devasthan"),
+        // Payments for the user's business; nothing names those reliably, so the user files them.
+        "Business" to emptyList(),
     )
 
     val all: List<String> = rules.map { it.first } + listOf(CASH, TRANSFERS, SELF, INCOME, OTHER)

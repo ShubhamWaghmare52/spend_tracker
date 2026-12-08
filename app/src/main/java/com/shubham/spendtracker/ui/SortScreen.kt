@@ -160,7 +160,8 @@ fun SortScreen(txns: List<Transaction>, onSort: (Transaction, String, String?) -
                                 overflow = TextOverflow.Ellipsis,
                             )
                             // The raw UPI ID and the usual amount help tell which shop a QR code was.
-                            if (g.merchant != null && payeeName(g.merchant) != g.merchant) {
+                            // Only IDs: a name like "CHAINANI AGRO PRIVATE LIMITED" would just repeat the title.
+                            if (g.merchant != null && ' ' !in g.merchant.trim() && payeeName(g.merchant) != g.merchant) {
                                 Text(
                                     g.merchant,
                                     style = MaterialTheme.typography.bodySmall,

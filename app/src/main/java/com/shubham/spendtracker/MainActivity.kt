@@ -758,12 +758,14 @@ class MainActivity : FragmentActivity() {
             val enriched = plan.enrich.size
             val copies = plan.removedCopies
             val stale = plan.stale.size
+            // A toast shows two lines at most, so this stays short.
             val cleaned = buildList {
-                if (copies > 0) add("removed $copies duplicate ${if (copies == 1) "copy" else "copies"}")
-                if (stale > 0) add("cleared $stale old statement ${if (stale == 1) "row" else "rows"} this statement doesn't have")
-            }.joinToString(" · ").let { if (it.isEmpty()) "" else " · $it" + (savedTo?.let { w -> " (saved in $w)" } ?: "") }
+                if (copies > 0) add("$copies duplicate${if (copies == 1) "" else "s"} removed")
+                if (stale > 0) add("$stale old ${if (stale == 1) "row" else "rows"} cleared")
+                if (isNotEmpty() && savedTo != null) add("copy in Downloads")
+            }.joinToString(" · ").let { if (it.isEmpty()) "" else " · $it" }
             when {
-                added == 0 && enriched == 0 -> "All ${plan.alreadyHere} payments in this statement were already here"
+                added == 0 && enriched == 0 -> "All ${plan.alreadyHere} payments were already here"
                 added == 0 -> "All ${plan.alreadyHere} payments were already here · updated $enriched with account or ref"
                 else -> "Added $added ${if (added == 1) "payment" else "payments"} from your ${plan.bank ?: "bank"} statement · ${plan.alreadyHere} were already here"
             } + cleaned

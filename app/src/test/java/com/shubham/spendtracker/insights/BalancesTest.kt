@@ -198,4 +198,42 @@ class BalancesTest {
         assertFalse(gap.sameAs(gap.copy(last4 = "1111").key))
         assertFalse(gap.sameAs("not a key"))
     }
+
+    @Test fun appNotificationTaggedWithAnAccountCountsOnThatAccount() {
+        val bob = "JD-BOBSMS-S"
+        val rows = listOf(
+            txn(1_000L, TxnType.DEBIT, 7000, bob, "Rs.70.00 Dr. from A/C XXXXXX1319 and Cr. to x@boi. AvlBal:Rs2609.04 -BOB", "1319"),
+            // Two family credits seen only by Google Pay; a statement import tagged them with ••1319.
+            txn(2_000L, TxnType.CREDIT, 550000, "Google Pay", "Received Rs.5,500", "1319", TxnSource.NOTIFICATION),
+            txn(2_500L, TxnType.CREDIT, 27000, "Google Pay", "Received Rs.270", "1319", TxnSource.NOTIFICATION),
+            txn(3_000L, TxnType.DEBIT, 79488, bob, "Rs.794.88 Dr. from A/C XXXXXX1319 and Cr. to bk@hdfcbank. AvlBal:Rs7584.16 -BOB", "1319"),
+        )
+        assertEquals(emptyList<BalanceGap>(), Balances.gaps(rows))
+    }
+
+    @Test fun bobSmsReportingTheBalanceBeforeItsOwnDebitIsNoGap() {
+        val bob = "JD-BOBSMS-S"
+        val rows = listOf(
+            txn(1_000L, TxnType.DEBIT, 10000, bob, "Rs.100.00 Dr. from A/C XXXXXX1319 and Cr. to x@ybl. AvlBal:Rs2679.04 -BOB", "1319"),
+            // Sent just after midnight, it shows the balance before this ₹70 went out (2,679.04, not 2,609.04).
+            txn(2_000L, TxnType.DEBIT, 7000, bob, "Rs.70.00 Dr. from A/C XXXXXX1319 and Cr. to y@boi. AvlBal:Rs2679.04 -BOB", "1319"),
+            txn(3_000L, TxnType.DEBIT, 9000, bob, "Rs.90.00 Dr. from A/C XXXXXX1319 and Cr. to z@ybl. AvlBal:Rs2519.04 -BOB", "1319"),
+        )
+        assertEquals(emptyList<BalanceGap>(), Balances.gaps(rows))
+        // A real ₹70 gap (balance unchanged with no reason) is still reported when the row isn't a ₹70 payment.
+        val missing = rows.take(1) + txn(2_000L, TxnType.DEBIT, 5000, bob, "Rs.50.00 Dr. from A/C XXXXXX1319. AvlBal:Rs2559.04 -BOB", "1319")
+        assertEquals(listOf(-7000L), Balances.gaps(missing).map { it.amountPaise })
+    }
+
+    @Test fun staleReadingAfterARealGapIsCorrectedByTheNextReading() {
+        val bob = "JD-BOBSMS-S"
+        val rows = listOf(
+            txn(1_000L, TxnType.DEBIT, 10000, bob, "Rs.100.00 Dr. from A/C XXXXXX1319. AvlBal:Rs3000.00 -BOB", "1319"),
+            // ₹297 left the account with no record, and then this SMS gives the balance from before its own ₹70.
+            txn(2_000L, TxnType.DEBIT, 7000, bob, "Rs.70.00 Dr. from A/C XXXXXX1319. AvlBal:Rs2703.00 -BOB", "1319"),
+            txn(3_000L, TxnType.DEBIT, 3000, bob, "Rs.30.00 Dr. from A/C XXXXXX1319. AvlBal:Rs2603.00 -BOB", "1319"),
+        )
+        // Only the real ₹297 is reported, not ₹227 followed by ₹70.
+        assertEquals(listOf(-29700L), Balances.gaps(rows).map { it.amountPaise })
+    }
 }

@@ -24,6 +24,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +48,9 @@ import com.shubham.spendtracker.parser.TxnType
 
 private data class MerchantGroup(val key: String, val merchant: String?, val txns: List<Transaction>) {
     val total = txns.sumOf { it.amountPaise }
+
+    /** The middle amount paid, e.g. ₹20 for a tea stall. */
+    val usual = txns.map { it.amountPaise }.sorted()[txns.size / 2]
 }
 
 private fun uncategorised(txns: List<Transaction>) =
@@ -67,17 +71,18 @@ fun uncategorisedCount(txns: List<Transaction>) = txns.count { it.type == TxnTyp
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun SortScreen(txns: List<Transaction>, onSetCategory: (Transaction, String) -> Unit, modifier: Modifier = Modifier) {
+fun SortScreen(txns: List<Transaction>, onSort: (Transaction, String, String?) -> Unit, modifier: Modifier = Modifier) {
     val groups = remember(txns) { uncategorised(txns) }
     // Progress is measured against what was unsorted when the screen opened.
     val startTotal = remember { groups.sumOf { it.total }.coerceAtLeast(1) }
     val remaining = groups.sumOf { it.total }
     val choices = remember { Categorizer.all - listOf(Categorizer.OTHER, Categorizer.INCOME) }
     var picking by remember { mutableStateOf<String?>(null) }
-    fun sort(g: MerchantGroup, cat: String) {
-        // A merchant group with a usable key updates all its debits in one go; unnamed ones go one by one.
-        if (Categorizer.merchantKey(g.merchant) != null) onSetCategory(g.txns.first(), cat)
-        else g.txns.forEach { onSetCategory(it, cat) }
+    fun sort(g: MerchantGroup, cat: String, name: String? = null) {
+        // A merchant group with a usable key updates all its debits in one go (and takes the name given);
+        // unnamed ones go one by one.
+        if (Categorizer.merchantKey(g.merchant) != null) onSort(g.txns.first(), cat, name)
+        else g.txns.forEach { onSort(it, cat, null) }
     }
     // People are usually transfers: that's the one suggestion worth a single tap.
     val suggested = groups.filter { Categorizer.looksLikePerson(it.merchant) }
@@ -154,8 +159,20 @@ fun SortScreen(txns: List<Transaction>, onSetCategory: (Transaction, String) -> 
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            // The raw UPI ID and the usual amount help tell which shop a QR code was.
+                            if (g.merchant != null && payeeName(g.merchant) != g.merchant) {
+                                Text(
+                                    g.merchant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             Text(
-                                "${g.txns.size} ${if (g.txns.size == 1) "payment" else "payments"} · last ${relativeDay(g.txns.maxOf { it.timestamp })}",
+                                "${g.txns.size} ${if (g.txns.size == 1) "payment" else "payments"}" +
+                                    (if (g.txns.size > 1) " · usually ${formatRupeesShort(g.usual)}" else "") +
+                                    " · last ${relativeDay(g.txns.maxOf { it.timestamp })}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -183,6 +200,8 @@ fun SortScreen(txns: List<Transaction>, onSetCategory: (Transaction, String) -> 
     // Sheets and dialogs are separate windows above the lock screen: leave them out while locked.
     if (LocalAppLocked.current) return
     groups.find { it.key == picking }?.let { g ->
+        var name by remember(g.key) { mutableStateOf("") }
+        val canName = Categorizer.merchantKey(g.merchant) != null
         ModalBottomSheet(onDismissRequest = { picking = null }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
             Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
                 Text(payeeName(g.merchant) ?: "No merchant name", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -190,12 +209,24 @@ fun SortScreen(txns: List<Transaction>, onSetCategory: (Transaction, String) -> 
                     if (g.merchant != null) "Every payment to them, now and in future" else "These ${g.txns.size} payments",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (canName) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Name this shop (optional)") },
+                        placeholder = { Text("e.g. Shree Tea Stall") },
+                        supportingText = { Text("Shown instead of ${g.merchant} on every payment") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Spacer(Modifier.height(16.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     choices.forEach { cat ->
                         FilterChip(
                             selected = false,
-                            onClick = { sort(g, cat); picking = null },
+                            onClick = { sort(g, cat, name.takeIf { canName }); picking = null },
                             label = { Text("${categoryEmoji(cat)} $cat") },
                         )
                     }

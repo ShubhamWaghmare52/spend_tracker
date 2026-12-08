@@ -83,7 +83,9 @@ class DuplicateCopiesTest {
         val earlier = row(10, sent - 86_400_000, text = "Rs.100.00 Cr. to A/C XXXXXX1234. AvlBal:Rs276.43", ref = "611111111111",
             amount = 10000, type = TxnType.CREDIT)
         val doubled = listOf(earlier, row(11, received), row(12, sent))
-        assertEquals(1, Balances.gaps(doubled).size) // the bug, as seen on the phone: "₹50 more", same minute
+        // Once "₹50 more" in the same minute; a row counted twice now reads as an SMS giving the balance from
+        // before its own payment, so no false gap shows even before the copy is removed.
+        assertTrue(Balances.gaps(doubled).isEmpty())
         val removed = Deduper.copies(doubled).map { it.second }.toSet()
         assertTrue(Balances.gaps(doubled - removed).isEmpty())
     }

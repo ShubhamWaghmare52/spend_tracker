@@ -224,6 +224,7 @@ class MainActivity : FragmentActivity() {
         removeCopiesOnce(this)
         repairStatementSelfTransfersOnce(this)
         resolveTruncatedPayeesOnce(this)
+        removeStatementCopiesOnce(this)
 
         setContent {
             val themeMode = AppSettings.values(this).collectAsStateWithLifecycle().value?.theme ?: AppSettings.ThemeMode.SYSTEM
@@ -743,16 +744,23 @@ class MainActivity : FragmentActivity() {
     private suspend fun importStatementBytes(bytes: ByteArray, name: String?, password: String?) {
         val message = try {
             val statement = com.shubham.spendtracker.statement.StatementParser.parse(com.shubham.spendtracker.statement.SheetFile.read(bytes, password), name)
-            val plan = spendApp.repository.importStatement(statement)
+            var savedTo: String? = null
+            val plan = spendApp.repository.importStatement(statement) { rows ->
+                savedTo = com.shubham.spendtracker.data.RemovedRowsBackup.save(this, rows, "removed-statement-copies")
+            }
             com.shubham.spendtracker.statement.StatementReminder.imported(this)
             withContext(Dispatchers.Main) { pendingPdf = null }
             val added = plan.add.size
             val enriched = plan.enrich.size
+            val copies = plan.removedCopies
+            val cleaned = if (copies > 0) {
+                " · removed $copies duplicate ${if (copies == 1) "copy" else "copies"}" + (savedTo?.let { " (saved in $it)" } ?: "")
+            } else ""
             when {
                 added == 0 && enriched == 0 -> "All ${plan.alreadyHere} payments in this statement were already here"
                 added == 0 -> "All ${plan.alreadyHere} payments were already here · updated $enriched with account or ref"
                 else -> "Added $added ${if (added == 1) "payment" else "payments"} from your ${plan.bank ?: "bank"} statement · ${plan.alreadyHere} were already here"
-            }
+            } + cleaned
         } catch (e: com.shubham.spendtracker.statement.PdfPasswordRequired) {
             withContext(Dispatchers.Main) { pendingPdf = PendingPdfPassword(bytes, name, e.wrongPassword) }
             return
@@ -780,6 +788,8 @@ class MainActivity : FragmentActivity() {
         private const val KEY_STATEMENT_REPAIRED = "statement_self_repaired"
         private const val STATEMENT_REPAIR = 1
         private const val KEY_PAYEES_RESOLVED = "statement_payees_resolved"
+        private const val KEY_COPIES_REMOVED = "statement_copies_removed"
+        private const val COPIES_REMOVE = 1
         private const val PAYEES_RESOLVE = 1
         private const val SPLASH_MIN_MS = 750L
         private const val SPLASH_EXIT_MS = 320L
@@ -837,6 +847,32 @@ class MainActivity : FragmentActivity() {
                     com.shubham.spendtracker.widget.SpendWidget.refresh(context)
                 }
                 if (removed > 0) {
+                    val where = savedTo
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(
+                            context,
+                            "Removed $removed duplicate statement ${if (removed == 1) "payment" else "payments"}" +
+                                (where?.let { ". A copy is saved in $it" } ?: ""),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+        }
+
+        /** Once per install: removes statement rows that earlier imports added beside the SMS for the same payment. */
+        fun removeStatementCopiesOnce(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getInt(KEY_COPIES_REMOVED, 0) >= COPIES_REMOVE) return
+            val app = context.spendApp
+            app.appScope.launch {
+                var savedTo: String? = null
+                val removed = app.repository.removeStatementCopies { rows ->
+                    savedTo = com.shubham.spendtracker.data.RemovedRowsBackup.save(context, rows, "removed-statement-copies")
+                }
+                prefs.edit().putInt(KEY_COPIES_REMOVED, COPIES_REMOVE).apply()
+                if (removed > 0) {
+                    com.shubham.spendtracker.widget.SpendWidget.refresh(context)
                     val where = savedTo
                     withContext(Dispatchers.Main) {
                         Toast.makeText(

@@ -410,7 +410,10 @@ class TransactionRepository(private val dao: TransactionDao) {
      * or notification, such as small UPI payments banks no longer send an SMS for. Also fills missing account
      * or UPI ref details on matching notification-only payments. Returns how many were added and matched.
      */
-    suspend fun importStatement(statement: BankStatement): StatementImport.Plan = ingestLock.withLock {
+    suspend fun importStatement(
+        statement: BankStatement,
+        backUpRemoved: suspend (List<Transaction>) -> Unit = {},
+    ): StatementImport.Plan = ingestLock.withLock {
         val plan = StatementImport.plan(statement, dao.all())
         for (e in plan.enrich) {
             dao.enrichDetails(e.id, e.accountLast4, e.upiRef)
@@ -421,7 +424,46 @@ class TransactionRepository(private val dao: TransactionDao) {
             linkSelfTransfer(row.parsed.upiRef)
         }
         resolveTruncatedPayeesLocked()
-        plan
+        plan.copy(removedCopies = removeStatementCopiesLocked(backUpRemoved))
+    }
+
+    /**
+     * Removes statement rows that repeat a payment already recorded from an SMS or a UPI app: the same UPI ref,
+     * direction and amount on the same account. The SMS/app row is kept (it has the live time and payee name)
+     * and takes over the statement row's note, tags and category if it had none of its own. Statement rows with
+     * splits are left alone. Rows go to [backUpRemoved] before they're deleted. Returns how many were removed.
+     */
+    suspend fun removeStatementCopies(backUpRemoved: suspend (List<Transaction>) -> Unit = {}): Int =
+        ingestLock.withLock { removeStatementCopiesLocked(backUpRemoved) }
+
+    private suspend fun removeStatementCopiesLocked(backUpRemoved: suspend (List<Transaction>) -> Unit): Int {
+        val remove = mutableListOf<Transaction>()
+        val keepUpdates = mutableMapOf<Long, Transaction>()
+        val all = dao.all()
+        val byId = all.associateBy { it.id }
+        for (group in all.filter { it.upiRef != null }.groupBy { it.upiRef }.values) {
+            if (group.size < 2) continue
+            for (s in group) {
+                if (s.source != TxnSource.STATEMENT || dao.splitsFor(s.id).isNotEmpty()) continue
+                val other = group.firstOrNull { o ->
+                    o.source != TxnSource.STATEMENT && o.type == s.type && o.amountPaise == s.amountPaise &&
+                        (s.accountLast4 == null || o.accountLast4 == null || s.accountLast4 == o.accountLast4)
+                } ?: continue
+                val kept = keepUpdates[other.id] ?: other
+                keepUpdates[other.id] = kept.copy(
+                    note = kept.note ?: s.note,
+                    tags = kept.tags ?: s.tags,
+                    accountLast4 = kept.accountLast4 ?: s.accountLast4,
+                    category = if (kept.category == Categorizer.OTHER) s.category else kept.category,
+                )
+                remove += s
+            }
+        }
+        if (remove.isEmpty()) return 0
+        backUpRemoved(remove)
+        keepUpdates.forEach { (id, updated) -> if (byId[id] != updated) dao.update(updated) }
+        dao.deleteAll(remove)
+        return remove.size
     }
 
     /**

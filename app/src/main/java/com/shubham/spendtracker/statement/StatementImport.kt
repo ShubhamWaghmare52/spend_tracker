@@ -27,6 +27,8 @@ object StatementImport {
         val alreadyHere: Int,
         val bank: String?,
         val enrich: List<Enrichment> = emptyList(),
+        /** Statement rows found to repeat an SMS or UPI-app payment and removed after the import. */
+        val removedCopies: Int = 0,
     )
 
     fun plan(statement: BankStatement, existing: List<Transaction>, zone: ZoneId = ZoneId.systemDefault()): Plan {

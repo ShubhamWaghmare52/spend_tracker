@@ -2,7 +2,6 @@ package com.shubham.spendtracker.parser
 
 import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.statement.BankStatement
-import com.shubham.spendtracker.ui.bankName
 
 /**
  * One payment usually shows up twice: a bank SMS and a UPI-app notification.
@@ -84,29 +83,57 @@ object Deduper {
      * (e.g. a statement line whose direction was misread alongside the SMS for that payment).
      * Returns those rows, or empty.
      */
-    fun selfTransferPair(sameRef: List<Transaction>): List<Transaction> {
+    fun selfTransferPair(sameRef: List<Transaction>, accounts: AccountBook = AccountBook.EMPTY): List<Transaction> {
         val debits = sameRef.filter { it.type == TxnType.DEBIT }
         val credits = sameRef.filter { it.type == TxnType.CREDIT }
-        val matched = debits.filter { d -> credits.any { c -> c.amountPaise == d.amountPaise && !sameAccount(d, c) } }
+        val matched = debits.filter { d -> credits.any { c -> c.amountPaise == d.amountPaise && !sameAccount(d, c, accounts) } }
         if (matched.isEmpty()) return emptyList()
-        return matched + credits.filter { c -> matched.any { d -> d.amountPaise == c.amountPaise && !sameAccount(d, c) } }
+        return matched + credits.filter { c -> matched.any { d -> d.amountPaise == c.amountPaise && !sameAccount(d, c, accounts) } }
     }
 
-    internal fun bankOf(t: Transaction): String? =
-        if (t.sourceApp.startsWith(BankStatement.SOURCE_PREFIX)) {
-            t.sourceApp.removePrefix(BankStatement.SOURCE_PREFIX).takeIf { it != BankStatement.UNKNOWN_BANK }
+    /**
+     * The account numbers (last four digits) the user is known to have at each bank. Two rows from one bank
+     * where either lacks its account number are only taken as the same account when the bank has at most one.
+     */
+    class AccountBook(bankAccounts: Collection<Pair<String?, String?>>) {
+        private val byBank: Map<String, Set<String>> = bankAccounts
+            .mapNotNull { (bank, last4) -> if (bank != null && last4 != null) bank to last4 else null }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { it.value.toSet() }
+
+        fun accountsAt(bank: String): Int = byBank[bank]?.size ?: 0
+
+        companion object {
+            val EMPTY = AccountBook(emptyList())
+
+            fun of(rows: List<Transaction>) = AccountBook(rows.map { bankOf(it) to it.accountLast4 })
+
+            fun fromSources(sources: List<Pair<String, String?>>) =
+                AccountBook(sources.map { (sourceApp, last4) -> bankOfSource(sourceApp) to last4 })
+        }
+    }
+
+    internal fun bankOf(t: Transaction): String? = bankOfSource(t.sourceApp)
+
+    internal fun bankOfSource(sourceApp: String): String? =
+        if (sourceApp.startsWith(BankStatement.SOURCE_PREFIX)) {
+            sourceApp.removePrefix(BankStatement.SOURCE_PREFIX).takeIf { it != BankStatement.UNKNOWN_BANK }
         } else {
-            bankName(t.sourceApp)
+            bankName(sourceApp)
         }
 
-    internal fun sameAccount(a: Transaction, b: Transaction): Boolean {
+    /**
+     * Whether a statement row and another row are on the same account. Matching account numbers decide it;
+     * without one on either side, the same bank only counts when the user has no more than one account there,
+     * so a transfer between two accounts at one bank still pairs as a self transfer.
+     */
+    internal fun sameAccount(a: Transaction, b: Transaction, accounts: AccountBook = AccountBook.EMPTY): Boolean {
         if (a.source != TxnSource.STATEMENT && b.source != TxnSource.STATEMENT) return false
         val bankA = bankOf(a)
         val bankB = bankOf(b)
         if (bankA != null && bankB != null && bankA != bankB) return false
-        if (a.accountLast4 != null && b.accountLast4 != null && a.accountLast4 != b.accountLast4) return false
-        return (bankA != null && bankA == bankB) ||
-            (a.accountLast4 != null && a.accountLast4 == b.accountLast4)
+        if (a.accountLast4 != null && b.accountLast4 != null) return a.accountLast4 == b.accountLast4
+        return bankA != null && bankA == bankB && accounts.accountsAt(bankA) <= 1
     }
 
     /** A bank SMS row that a UPI app's notification was merged into ("JD-BOBSMS-S + Google Pay"). */

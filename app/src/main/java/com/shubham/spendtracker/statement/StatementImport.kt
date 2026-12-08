@@ -3,7 +3,7 @@ package com.shubham.spendtracker.statement
 import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.parser.ParsedTxn
 import com.shubham.spendtracker.parser.TxnSource
-import com.shubham.spendtracker.ui.bankName
+import com.shubham.spendtracker.parser.bankName
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit

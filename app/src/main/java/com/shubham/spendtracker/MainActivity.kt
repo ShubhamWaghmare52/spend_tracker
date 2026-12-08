@@ -223,6 +223,7 @@ class MainActivity : FragmentActivity() {
         if (hasSms(this)) backfillOnce(this)
         removeCopiesOnce(this)
         repairStatementSelfTransfersOnce(this)
+        resolveTruncatedPayeesOnce(this)
 
         setContent {
             val themeMode = AppSettings.values(this).collectAsStateWithLifecycle().value?.theme ?: AppSettings.ThemeMode.SYSTEM
@@ -329,7 +330,7 @@ class MainActivity : FragmentActivity() {
                 val statementState by com.shubham.spendtracker.statement.StatementReminder.state(context).collectAsStateWithLifecycle()
                 val overview by androidx.lifecycle.viewmodel.compose.viewModel<com.shubham.spendtracker.ui.OverviewViewModel>().insights.collectAsStateWithLifecycle()
                 // The monthly nudge only makes sense once the user has at least one recognised bank account.
-                val hasBank = remember(txns) { txns.any { com.shubham.spendtracker.ui.bankName(it.sourceApp) != null } }
+                val hasBank = remember(txns) { txns.any { com.shubham.spendtracker.parser.bankName(it.sourceApp) != null } }
                 val statementDue = hasBank && statementState?.let { com.shubham.spendtracker.statement.StatementReminder.due(it, overview.today) } == true
                 val setCategory: (Transaction, String) -> Unit = { t, c -> app.appScope.launch { app.repository.setCategory(t, c) } }
                 val splits by app.repository.splits.collectAsStateWithLifecycle(emptyList())
@@ -778,6 +779,8 @@ class MainActivity : FragmentActivity() {
         private const val COPIES_REPAIR = 1
         private const val KEY_STATEMENT_REPAIRED = "statement_self_repaired"
         private const val STATEMENT_REPAIR = 1
+        private const val KEY_PAYEES_RESOLVED = "statement_payees_resolved"
+        private const val PAYEES_RESOLVE = 1
         private const val SPLASH_MIN_MS = 750L
         private const val SPLASH_EXIT_MS = 320L
         private const val SMS_PROMPT_SKIPPED_MS = 500L
@@ -823,11 +826,38 @@ class MainActivity : FragmentActivity() {
             if (prefs.getInt(KEY_STATEMENT_REPAIRED, 0) >= STATEMENT_REPAIR) return
             val app = context.spendApp
             app.appScope.launch {
-                val fixed = app.repository.repairStatementSelfTransfers()
+                var savedTo: String? = null
+                var removed = 0
+                val fixed = app.repository.repairStatementSelfTransfers { rows ->
+                    removed = rows.size
+                    savedTo = com.shubham.spendtracker.data.RemovedRowsBackup.save(context, rows, "removed-statement-copies")
+                }
                 prefs.edit().putInt(KEY_STATEMENT_REPAIRED, STATEMENT_REPAIR).apply()
                 if (fixed > 0) {
                     com.shubham.spendtracker.widget.SpendWidget.refresh(context)
                 }
+                if (removed > 0) {
+                    val where = savedTo
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(
+                            context,
+                            "Removed $removed duplicate statement ${if (removed == 1) "payment" else "payments"}" +
+                                (where?.let { ". A copy is saved in $it" } ?: ""),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+        }
+
+        /** Once per install: fills in UPI IDs that earlier statement imports left cut short. */
+        fun resolveTruncatedPayeesOnce(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getInt(KEY_PAYEES_RESOLVED, 0) >= PAYEES_RESOLVE) return
+            val app = context.spendApp
+            app.appScope.launch {
+                app.repository.resolveTruncatedPayees()
+                prefs.edit().putInt(KEY_PAYEES_RESOLVED, PAYEES_RESOLVE).apply()
             }
         }
 

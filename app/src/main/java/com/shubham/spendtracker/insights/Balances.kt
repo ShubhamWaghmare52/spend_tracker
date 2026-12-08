@@ -5,7 +5,7 @@ import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.parser.Deduper
 import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
-import com.shubham.spendtracker.ui.bankName
+import com.shubham.spendtracker.parser.bankName
 import kotlin.math.abs
 
 /**

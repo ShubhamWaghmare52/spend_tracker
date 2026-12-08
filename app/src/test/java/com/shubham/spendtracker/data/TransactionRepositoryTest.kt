@@ -153,4 +153,71 @@ class TransactionRepositoryTest {
         // Re-ingesting a same-account opposite-type row must not pair as Self transfer anymore.
         assertEquals(emptyList<Transaction>(), com.shubham.spendtracker.parser.Deduper.selfTransferPair(listOf(novSms, brokenStmtCredit)))
     }
+
+    private fun row(
+        amountPaise: Long,
+        type: TxnType,
+        merchant: String?,
+        last4: String?,
+        source: TxnSource,
+        sourceApp: String,
+        ts: Long,
+        upiRef: String? = null,
+        category: String = Categorizer.OTHER,
+    ) = Transaction(
+        amountPaise = amountPaise, type = type, merchant = merchant, accountLast4 = last4, source = source,
+        sourceApp = sourceApp, timestamp = ts, upiRef = upiRef, category = category, rawText = "raw $ts",
+    )
+
+    @Test fun sameBankTransferPairsWhenUserHasTwoAccountsThere() = runBlocking {
+        val dao = db.transactions()
+        // Two Bank of Baroda accounts are known (1319 and 7788).
+        dao.insert(row(1000, TxnType.DEBIT, "Shop", "7788", TxnSource.SMS, "JD-BOBSMS-S", 1_000L))
+        // Statement of ••1319 sends 5,000 out; the other account's SMS (no digits in it) receives it.
+        val out = row(500000, TxnType.DEBIT, "me-3@ok", "1319", TxnSource.STATEMENT, "Statement: Bank of Baroda", 2_000L, "640000000001")
+        val inn = row(500000, TxnType.CREDIT, "me", null, TxnSource.SMS, "JD-BOBSMS-S", 2_500L, "640000000001", Categorizer.INCOME)
+        dao.insert(out)
+        repo.ingest(parsed(500000, TxnType.CREDIT, "me", last4 = null, upiRef = "640000000001", ts = 2_500L, sourceApp = "JD-BOBSMS-S"))
+        val pair = repo.allOnce().filter { it.upiRef == "640000000001" }
+        assertEquals(2, pair.size)
+        assertEquals(listOf(Categorizer.SELF, Categorizer.SELF), pair.map { it.category })
+        // With a single account at the bank, the same rows are one account seen twice: no self transfer.
+        val single = com.shubham.spendtracker.parser.Deduper.AccountBook(listOf("Bank of Baroda" to "1319"))
+        assertEquals(emptyList<Transaction>(), com.shubham.spendtracker.parser.Deduper.selfTransferPair(listOf(out, inn), single))
+    }
+
+    @Test fun repairBacksUpRemovedRowsAndKeepsSecondEqualPayment() = runBlocking {
+        val dao = db.transactions()
+        val day = LocalDate.of(2026, 11, 2).atTime(12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        // The named statement has one 20-rupee tea; an older unknown-bank import has two of them that day.
+        dao.insert(row(2000, TxnType.DEBIT, "Tea", "1319", TxnSource.STATEMENT, "Statement: Bank of Baroda", day))
+        dao.insert(row(2000, TxnType.DEBIT, "Tea", "1319", TxnSource.STATEMENT, "Statement: Bank", day + 1_000))
+        dao.insert(row(2000, TxnType.DEBIT, "Tea", "1319", TxnSource.STATEMENT, "Statement: Bank", day + 2_000))
+        var backedUp: List<Transaction> = emptyList()
+        repo.repairStatementSelfTransfers { backedUp = it }
+        assertEquals(1, backedUp.size)
+        assertEquals(2, repo.allOnce().size)
+    }
+
+    @Test fun truncatedStatementVpaTakesKnownNameAndCategory() = runBlocking {
+        val dao = db.transactions()
+        val sms = repo.ingest(parsed(15000, TxnType.DEBIT, "gpay-12190447978@okbizaxis", upiRef = "650000000001", ts = 1_000L, sourceApp = "JD-BOBSMS-S"))!!
+        repo.setCategory(sms, "Food")
+        val ts = LocalDate.of(2026, 11, 3).atTime(9, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val statement = BankStatement(
+            bank = "Bank of Baroda", last4 = "1319", holder = null,
+            lines = listOf(StatementLine(LocalDate.of(2026, 11, 3), "UPI/650000000777/09:00:00/UPI/gpay-12190447978@ok/UPI", null, 12000, TxnType.DEBIT, null)),
+        )
+        val plan = repo.importStatement(statement)
+        assertEquals(1, plan.add.size)
+        val added = repo.allOnce().single { it.source == TxnSource.STATEMENT }
+        assertEquals("gpay-12190447978@okbizaxis", added.merchant)
+        assertEquals("Food", added.category)
+        // An ID that several known ones start with stays as the statement printed it.
+        dao.insert(row(100, TxnType.DEBIT, "rushikeshkumbhar.r1@okaxis", null, TxnSource.SMS, "JD-BOBSMS-S", ts))
+        dao.insert(row(100, TxnType.DEBIT, "rushikeshkumbhar.r1@ybl", null, TxnSource.SMS, "JD-BOBSMS-S", ts + 1))
+        dao.insert(row(100, TxnType.DEBIT, "rushikeshkumbhar.r1", "1319", TxnSource.STATEMENT, "Statement: Bank of Baroda", ts + 2))
+        repo.resolveTruncatedPayees()
+        assertEquals("rushikeshkumbhar.r1", repo.allOnce().single { it.timestamp == ts + 2 }.merchant)
+    }
 }

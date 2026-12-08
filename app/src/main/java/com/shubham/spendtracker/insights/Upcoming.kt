@@ -3,7 +3,7 @@ package com.shubham.spendtracker.insights
 import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.data.UpcomingDebit
 import com.shubham.spendtracker.parser.TxnType
-import com.shubham.spendtracker.ui.bankName
+import com.shubham.spendtracker.parser.bankName
 import kotlin.math.abs
 
 /**

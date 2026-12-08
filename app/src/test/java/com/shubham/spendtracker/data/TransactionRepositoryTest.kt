@@ -237,4 +237,38 @@ class TransactionRepositoryTest {
         assertEquals("from Vajresh", left.single { it.source == TxnSource.SMS }.note)
         assertEquals(0, repo.removeStatementCopies())
     }
+
+    @Test fun reimportClearsMisreadStatementRowsForItsAccountAndDatesOnly() = runBlocking {
+        val dao = db.transactions()
+        val day = LocalDate.of(2026, 11, 28)
+        val line = StatementLine(day, "UPI/633294667431/11:03:31/UPI/neshasonuly@oksbi/U", null, 1000, TxnType.DEBIT, 118956)
+        val statement = BankStatement(bank = "Bank of Baroda", last4 = "1319", holder = null, lines = listOf(line))
+        val text = com.shubham.spendtracker.statement.StatementImport.rawText(statement, line)
+        val ts = day.atTime(11, 3, 31).toInstant(ZoneOffset.UTC).toEpochMilli()
+        fun stmtRow(type: TxnType, last4: String, at: Long) = Transaction(
+            amountPaise = 1000, type = type, merchant = "neshasonuly@oksbi", accountLast4 = last4, source = TxnSource.STATEMENT,
+            sourceApp = "Statement: Bank of Baroda", timestamp = at, upiRef = "633294667431", category = Categorizer.SELF, rawText = text,
+        )
+        val phantom = dao.insert(stmtRow(TxnType.CREDIT, "1319", ts)) // an older reader got the direction wrong
+        val real = dao.insert(stmtRow(TxnType.DEBIT, "1319", ts).copy(category = Categorizer.TRANSFERS))
+        val otherAccount = dao.insert(stmtRow(TxnType.CREDIT, "4842", ts).copy(upiRef = "1", sourceApp = "Statement: HDFC Bank"))
+        val otherDay = dao.insert(stmtRow(TxnType.CREDIT, "1319", ts + 3 * 86_400_000L).copy(upiRef = "2"))
+        var backedUp: List<Transaction> = emptyList()
+        val plan = repo.importStatement(statement) { backedUp = it }
+        assertEquals(0, plan.add.size)
+        assertEquals(listOf(phantom), plan.stale.map { it.id })
+        assertEquals(listOf(phantom), backedUp.map { it.id })
+        assertEquals(setOf(real, otherAccount, otherDay), repo.allOnce().map { it.id }.toSet())
+    }
+
+    @Test fun namingAShopRenamesPastPaymentsAndNewOnes() = runBlocking {
+        val first = repo.ingest(parsed(2000, merchant = "q673238055@ybl", ts = 1_000L, sourceApp = "JD-BOBSMS-S"))!!
+        repo.ingest(parsed(3000, merchant = "q673238055@ybl", ts = 10_000_000L, sourceApp = "JD-BOBSMS-S"))
+        repo.sortPayee(first, "Food", "Shree Tea Stall")
+        assertEquals(listOf("Shree Tea Stall", "Shree Tea Stall"), repo.allOnce().map { it.merchant })
+        assertEquals(listOf("Food", "Food"), repo.allOnce().map { it.category })
+        val next = repo.ingest(parsed(2500, merchant = "q673238055@ybl", ts = 20_000_000L, sourceApp = "JD-BOBSMS-S"))!!
+        assertEquals("Shree Tea Stall", next.merchant)
+        assertEquals("Food", next.category)
+    }
 }

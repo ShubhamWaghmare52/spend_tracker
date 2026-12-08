@@ -47,7 +47,7 @@ object Categorizer {
 
     // VPAs like 9876543210@ybl, 7620174431@pz, rahul.sharma@okaxis (or truncated BoB handles like @ok, @o, @ptys) are usually people.
     private val personVpaLocal = Regex("""^(?:\d{10}|[a-z][a-z0-9._-]*)$""")
-    private val merchantQrLocal = Regex("""^(?:q\d{4,}|gpay-|paytmqr|vyapar\.|bharatpe\.|getepay\.|mswipe\.|mab\.|ezetap\.|pinelabs\.)""")
+    private val merchantQrLocal = Regex("""^(?:q\d{4,}|gpay-|paytmqr|paytm\.s[a-z0-9]{4,}|vyapar\.|bharatpe\.|getepay\.|mswipe\.|mab\.|ezetap\.|pinelabs\.)""")
     private val personalVpaDomain = Regex(
         """^(?:ybl|ibl|axl|paytm|apl|upi|pz|p|o|ok|ok(?:axis|hdfcbank|icici|sbi|hdf|a|i|s)|""" +
             """pt(?:yes|hdfc|axis|sbi|ys|y|yb|ybl)|hdfcba(?:nk)?|ici(?:ci)?|kotakban(?:k)?|""" +

@@ -29,6 +29,8 @@ object StatementImport {
         val enrich: List<Enrichment> = emptyList(),
         /** Statement rows found to repeat an SMS or UPI-app payment and removed after the import. */
         val removedCopies: Int = 0,
+        /** Rows earlier imports added for this account and these dates that this statement doesn't have. */
+        val stale: List<Transaction> = emptyList(),
     )
 
     fun plan(statement: BankStatement, existing: List<Transaction>, zone: ZoneId = ZoneId.systemDefault()): Plan {
@@ -48,7 +50,12 @@ object StatementImport {
         val firstReadings = statement.lines.map { Narration.read(it, statement.holder, statement.bank) }
         statement.lines.forEachIndexed { i, line ->
             val ref = firstReadings[i].upiRef
-            val hit = existing.firstOrNull { it.id !in used && it.source == TxnSource.STATEMENT && lineKey(it.rawText) == keys[i] } // this statement imported before
+            // This statement imported before: the same line, read the same way (a row an older reader got the
+            // direction or amount of wrong doesn't count, and is cleared out as stale below).
+            val hit = existing.firstOrNull {
+                it.id !in used && it.source == TxnSource.STATEMENT && lineKey(it.rawText) == keys[i] &&
+                    it.type == line.type && it.amountPaise == line.amountPaise
+            }
                 ?: ref?.let { r -> existing.firstOrNull { it.id !in used && it.upiRef == r && it.type == line.type } }
                 ?: onAccount
                     .filter { it.id !in used && it.amountPaise == line.amountPaise && it.type == line.type }
@@ -110,7 +117,17 @@ object StatementImport {
                 readings[i].category,
             )
         }
-        return Plan(add, statement.lines.size - add.size, bank, enrich)
+        // The statement is the full record of its account for the days it covers: rows earlier statement imports
+        // added there that match none of its lines (misread or duplicated by an older reader) are stale.
+        val stale = if (filed.last4 == null) emptyList() else {
+            val first = statement.lines.minOf { it.date }
+            val last = statement.lines.maxOf { it.date }
+            existing.filter { t ->
+                t.source == TxnSource.STATEMENT && t.id !in used && t.accountLast4 == filed.last4 &&
+                    (bankOf(t) == null || bankOf(t) == bank) && dateOf(t) in first..last
+            }
+        }
+        return Plan(add, statement.lines.size - add.size, bank, enrich, stale = stale)
     }
 
     /** The line as the payment's "original message": the statement's own words, without its balance. */

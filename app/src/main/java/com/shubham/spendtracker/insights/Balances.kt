@@ -2,6 +2,7 @@ package com.shubham.spendtracker.insights
 
 import com.shubham.spendtracker.data.ManualPayment
 import com.shubham.spendtracker.data.Transaction
+import com.shubham.spendtracker.parser.Categorizer
 import com.shubham.spendtracker.parser.Deduper
 import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
@@ -103,21 +104,54 @@ object Balances {
      * couldn't tie to an account (a UPI app's notification alone) account for are left out. Newest first.
      */
     fun gaps(txns: List<Transaction>, since: Long = 0L): List<BalanceGap> {
-        val unattributed = txns.filter { bankOf(it) == null }
-        return byAccount(txns).flatMap { (account, rows) ->
+        val bankFor = banksFor(txns)
+        val unattributed = txns.filter { bankFor(it) == null }
+        return byAccount(txns, bankFor).flatMap { (account, rows) ->
             val found = mutableListOf<BalanceGap>()
             var previous: Pair<Long, Long>? = null // time and balance of the last reading
+            // The last reading plus its own payment, in case that SMS gave the balance from before the payment
+            // (BOB's around midnight): kept until the next reading shows which of the two was right.
+            var alternative: Long? = null
+            var lastGapAt = -1 // index in [found] of the gap ending at the last reading, if any
             var moved = 0L
             for (t in rows) {
                 if (previous != null) moved += signed(t)
-                val reading = parse(t.rawText) ?: continue
+                var reading = parse(t.rawText) ?: continue
+                var gapAt = -1
                 previous?.let { (from, balance) ->
-                    val gap = reading - (balance + moved)
+                    var expected = balance + moved
+                    // The four readings of the last SMS and this one, as-is or as "the balance before its own
+                    // payment"; the first pair that adds up says which SMS were stale.
+                    val ownBefore = reading + signed(t)
+                    val alt = alternative?.plus(moved)
+                    val fit = listOf(
+                        Triple(expected, reading, false), Triple(expected, ownBefore, false),
+                        Triple(alt, reading, true), Triple(alt, ownBefore, true),
+                    ).firstOrNull { (e, r, _) -> e != null && abs(r - e) < TOLERANCE_PAISE }
+                    if (fit != null) {
+                        reading = fit.second
+                        if (fit.third) {
+                            // The previous SMS was the stale one: its gap was off by its own payment.
+                            if (lastGapAt >= 0) {
+                                val g = found[lastGapAt]
+                                val fixed = g.amountPaise + (alternative!! - balance)
+                                if (abs(fixed) >= MIN_GAP_PAISE) found[lastGapAt] = g.copy(amountPaise = fixed) else found.removeAt(lastGapAt)
+                            }
+                            expected = fit.first!!
+                        }
+                    }
+                    val gap = reading - expected
                     if (abs(gap) >= MIN_GAP_PAISE && t.timestamp >= since) {
                         val (left, counted) = unexplained(gap, unattributed, from, t.timestamp)
-                        if (abs(left) >= MIN_GAP_PAISE) found += BalanceGap(account.first, account.second, from, t.timestamp, left, counted)
+                        if (abs(left) >= MIN_GAP_PAISE) {
+                            found += BalanceGap(account.first, account.second, from, t.timestamp, left, counted)
+                            gapAt = found.lastIndex
+                        }
                     }
                 }
+                val unexplainedHere = gapAt >= 0 || (previous != null && t.timestamp < since && abs(previous!!.second + moved - reading) >= TOLERANCE_PAISE)
+                alternative = if (unexplainedHere && t.type == TxnType.DEBIT) reading + signed(t) else null
+                lastGapAt = gapAt
                 previous = t.timestamp to reading
                 moved = 0L
             }
@@ -171,9 +205,29 @@ object Balances {
     private fun bankOf(t: Transaction): String? =
         if (t.source == TxnSource.MANUAL) t.sourceApp.takeIf { it != ManualPayment.SOURCE } else bankName(t.sourceApp)
 
+    /**
+     * [bankOf], plus the bank of a payment that names only its account: a UPI app's notification that a statement
+     * import tagged with "••1319" belongs to the one bank the app knows that account number at.
+     */
+    private fun banksFor(txns: List<Transaction>): (Transaction) -> String? {
+        val byLast4 = txns.mapNotNull { t ->
+            val bank = bankOf(t)
+            val last4 = t.accountLast4
+            if (bank != null && last4 != null && !viaCard.containsMatchIn(t.rawText)) last4 to bank else null
+        }.groupBy({ it.first }, { it.second }).mapValues { (_, banks) ->
+            // Nearly all of them: a UPI service's SMS about the account (SBI's for a BOB account) is a stray few.
+            banks.groupingBy { it }.eachCount().maxBy { it.value }.takeIf { it.value * 10 >= banks.size * 9 }?.key
+        }
+        // Not the receiving half of a transfer to the user's own wallet (an Amazon Pay top-up carries the bank account too).
+        return { t -> bankOf(t) ?: t.accountLast4?.takeIf { t.category != Categorizer.SELF }?.let { byLast4[it] } }
+    }
+
     /** Each account's payments in time order, keyed by bank and account number. */
-    private fun byAccount(txns: List<Transaction>): Map<Pair<String, String?>, List<Transaction>> {
-        val withBank = txns.mapNotNull { t -> bankOf(t)?.let { t to it } }
+    private fun byAccount(
+        txns: List<Transaction>,
+        bankFor: (Transaction) -> String? = banksFor(txns),
+    ): Map<Pair<String, String?>, List<Transaction>> {
+        val withBank = txns.mapNotNull { t -> bankFor(t)?.let { t to it } }
 
         // Accounts each bank's SMS name directly ("A/C XXXXXX5678"), as opposed to a card or no number at all.
         val named = withBank

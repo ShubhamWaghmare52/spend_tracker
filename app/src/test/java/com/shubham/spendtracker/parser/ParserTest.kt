@@ -443,4 +443,10 @@ class StandingDebitDedupeTest {
         assertNull(Deduper.findDuplicate(later, listOf(stored(ach, 0, amount = 318001))))
         assertNull(Deduper.findDuplicate(later, listOf(stored(ach, -15 * hour))))
     }
+
+    @Test fun paytmSoundboxIdsAreShopsNotPeople() {
+        assertEquals(false, Categorizer.looksLikePerson("paytm.s3f07rx@pty"))
+        assertEquals(false, Categorizer.looksLikePerson("paytm.s22qrl8@pty"))
+        assertEquals(true, Categorizer.looksLikePerson("paytm.rahul@ptys"))
+    }
 }

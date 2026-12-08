@@ -472,7 +472,11 @@ class MainActivity : FragmentActivity() {
                         val m = Modifier.padding(padding).fillMaxSize()
                             .wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = maxContent)
                         when {
-                            shownPage == Page.SORT -> SortScreen(txns, setCategory, m)
+                            shownPage == Page.SORT -> SortScreen(
+                                txns,
+                                onSort = { t, c, name -> app.appScope.launch { app.repository.sortPayee(t, c, name) } },
+                                modifier = m,
+                            )
                             shownPage == Page.MAIN && shownTab == TAB_BUDGETS -> BudgetsScreen(
                                 txns, budgets.orEmpty(),
                                 onSetBudget = { cat, paise ->
@@ -753,9 +757,11 @@ class MainActivity : FragmentActivity() {
             val added = plan.add.size
             val enriched = plan.enrich.size
             val copies = plan.removedCopies
-            val cleaned = if (copies > 0) {
-                " · removed $copies duplicate ${if (copies == 1) "copy" else "copies"}" + (savedTo?.let { " (saved in $it)" } ?: "")
-            } else ""
+            val stale = plan.stale.size
+            val cleaned = buildList {
+                if (copies > 0) add("removed $copies duplicate ${if (copies == 1) "copy" else "copies"}")
+                if (stale > 0) add("cleared $stale old statement ${if (stale == 1) "row" else "rows"} this statement doesn't have")
+            }.joinToString(" · ").let { if (it.isEmpty()) "" else " · $it" + (savedTo?.let { w -> " (saved in $w)" } ?: "") }
             when {
                 added == 0 && enriched == 0 -> "All ${plan.alreadyHere} payments in this statement were already here"
                 added == 0 -> "All ${plan.alreadyHere} payments were already here · updated $enriched with account or ref"

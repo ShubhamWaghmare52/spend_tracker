@@ -132,7 +132,8 @@ class TransactionRepository(private val dao: TransactionDao) {
 
     private suspend fun insertNew(parsed: ParsedTxn, category: String? = null): Transaction {
         // A UPI ID a UPI app has named before shows that name; a category picked under either is kept.
-        val known = parsed.merchant?.takeIf { '@' in it }?.let { dao.payeeName(it.trim().lowercase()) }
+        // Also IDs a statement cut before the "@", once the user has named them.
+        val known = parsed.merchant?.takeIf { ' ' !in it.trim() }?.let { dao.payeeName(it.trim().lowercase()) }
         val merchant = known ?: parsed.merchant
         val remembered = if (parsed.type == TxnType.DEBIT) {
             Categorizer.merchantKey(merchant)?.let { dao.merchantCategory(it) }
@@ -340,7 +341,16 @@ class TransactionRepository(private val dao: TransactionDao) {
             dao.deleteAll(toDelete.toList())
         }
 
+        return toDelete.size + restoreFalseSelfTransfersLocked()
+    }
+
+    /**
+     * Payments marked [Categorizer.SELF] with nothing left to back that up (no matching other half, card bill,
+     * hand-entered row or payee the user filed as their own) get their category back. Returns how many changed.
+     */
+    private suspend fun restoreFalseSelfTransfersLocked(): Int {
         val remaining = dao.all()
+        val accounts = Deduper.AccountBook.of(remaining)
         val remByRef = remaining.filter { it.upiRef != null }.groupBy { it.upiRef!! }
         val genuinePairs = remByRef.values.flatMap { Deduper.selfTransferPair(it, accounts) }.map { it.id }.toSet()
 
@@ -361,7 +371,7 @@ class TransactionRepository(private val dao: TransactionDao) {
         val genuineIds = genuineSelf.map { it.id }.toSet()
         val genuineOwn = Categorizer.ownPayees(genuineSelf)
 
-        var fixed = toDelete.size
+        var fixed = 0
         for (r in remaining) {
             if (r.category != Categorizer.SELF || r.id in genuineIds) continue
             val restored = Categorizer.categorize(r.type, r.merchant, r.rawText, genuineOwn)
@@ -371,6 +381,18 @@ class TransactionRepository(private val dao: TransactionDao) {
             }
         }
         return fixed
+    }
+
+    /**
+     * Files every payment to [txn]'s payee under [category] and, when [name] is given, shows that name for the
+     * payee from now on: on past payments and on new ones from SMS, UPI apps and statements.
+     */
+    suspend fun sortPayee(txn: Transaction, category: String, name: String?) {
+        setCategory(txn, category)
+        val id = txn.merchant?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return
+        val newName = name?.trim()?.replace(Regex("""\s+"""), " ")?.takeIf { it.isNotEmpty() && !it.equals(txn.merchant?.trim(), ignoreCase = true) } ?: return
+        ingestLock.withLock { learnPayee(id, newName) }
+        if (txn.type == TxnType.DEBIT) Categorizer.merchantKey(newName)?.let { dao.saveMerchantCategory(MerchantCategory(it, category)) }
     }
 
     /** Remembers [name] for the UPI ID [vpa] and shows it on past payments still named by the ID. */
@@ -424,7 +446,9 @@ class TransactionRepository(private val dao: TransactionDao) {
             linkSelfTransfer(row.parsed.upiRef)
         }
         resolveTruncatedPayeesLocked()
-        plan.copy(removedCopies = removeStatementCopiesLocked(backUpRemoved))
+        val copies = removeStatementCopiesLocked(backUpRemoved, alsoRemove = plan.stale)
+        if (plan.stale.isNotEmpty()) restoreFalseSelfTransfersLocked()
+        plan.copy(removedCopies = copies - plan.stale.size)
     }
 
     /**
@@ -436,15 +460,18 @@ class TransactionRepository(private val dao: TransactionDao) {
     suspend fun removeStatementCopies(backUpRemoved: suspend (List<Transaction>) -> Unit = {}): Int =
         ingestLock.withLock { removeStatementCopiesLocked(backUpRemoved) }
 
-    private suspend fun removeStatementCopiesLocked(backUpRemoved: suspend (List<Transaction>) -> Unit): Int {
-        val remove = mutableListOf<Transaction>()
+    private suspend fun removeStatementCopiesLocked(
+        backUpRemoved: suspend (List<Transaction>) -> Unit,
+        alsoRemove: List<Transaction> = emptyList(),
+    ): Int {
+        val remove = alsoRemove.toMutableList()
         val keepUpdates = mutableMapOf<Long, Transaction>()
         val all = dao.all()
         val byId = all.associateBy { it.id }
         for (group in all.filter { it.upiRef != null }.groupBy { it.upiRef }.values) {
             if (group.size < 2) continue
             for (s in group) {
-                if (s.source != TxnSource.STATEMENT || dao.splitsFor(s.id).isNotEmpty()) continue
+                if (s.source != TxnSource.STATEMENT || s in remove || dao.splitsFor(s.id).isNotEmpty()) continue
                 val other = group.firstOrNull { o ->
                     o.source != TxnSource.STATEMENT && o.type == s.type && o.amountPaise == s.amountPaise &&
                         (s.accountLast4 == null || o.accountLast4 == null || s.accountLast4 == o.accountLast4)

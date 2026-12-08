@@ -96,6 +96,10 @@ interface TransactionDao {
     @Query("UPDATE transactions SET category = :category WHERE id IN (:ids)")
     suspend fun setCategoryForIds(ids: List<Long>, category: String)
 
+    /** Each source and account number seen, to tell how many accounts the user has at each bank. */
+    @Query("SELECT DISTINCT sourceApp, accountLast4 FROM transactions WHERE accountLast4 IS NOT NULL")
+    suspend fun accountSources(): List<AccountSource>
+
     @Query("UPDATE transactions SET accountLast4 = COALESCE(accountLast4, :accountLast4), upiRef = COALESCE(upiRef, :upiRef) WHERE id = :id")
     suspend fun enrichDetails(id: Long, accountLast4: String?, upiRef: String?)
 
@@ -133,6 +137,8 @@ interface TransactionDao {
     @Query("UPDATE transactions SET merchant = :name WHERE LOWER(merchant) = :vpa")
     suspend fun renamePayee(vpa: String, name: String)
 }
+
+data class AccountSource(val sourceApp: String, val accountLast4: String?)
 
 @Database(
     entities = [Transaction::class, MerchantCategory::class, Split::class, UpcomingDebit::class, PayeeName::class],

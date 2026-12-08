@@ -1,5 +1,7 @@
 package com.shubham.spendtracker.ui
 
+import com.shubham.spendtracker.parser.bankName
+import com.shubham.spendtracker.parser.sourceLabel
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box

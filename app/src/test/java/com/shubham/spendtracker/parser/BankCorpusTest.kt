@@ -1,6 +1,6 @@
 package com.shubham.spendtracker.parser
 
-import com.shubham.spendtracker.ui.bankName
+import com.shubham.spendtracker.parser.bankName
 import org.junit.Assert.assertTrue
 import org.junit.Test
 

@@ -8,6 +8,7 @@ import com.shubham.spendtracker.parser.ParsedUpcoming
 import com.shubham.spendtracker.parser.SmsParser
 import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
+import com.shubham.spendtracker.parser.TruncatedPayee
 import com.shubham.spendtracker.statement.BankStatement
 import com.shubham.spendtracker.statement.StatementImport
 import kotlinx.coroutines.flow.Flow
@@ -106,7 +107,10 @@ class TransactionRepository(private val dao: TransactionDao) {
     /** Debit in one of the user's accounts + credit in another with the same UPI ref → both are self transfers. */
     private suspend fun linkSelfTransfer(upiRef: String?) {
         if (upiRef == null) return
-        val linked = Deduper.selfTransferPair(dao.byUpiRef(upiRef)).filter { it.category != Categorizer.SELF }
+        val sameRef = dao.byUpiRef(upiRef)
+        if (sameRef.size < 2) return
+        val accounts = Deduper.AccountBook.fromSources(dao.accountSources().map { it.sourceApp to it.accountLast4 })
+        val linked = Deduper.selfTransferPair(sameRef, accounts).filter { it.category != Categorizer.SELF }
         if (linked.isEmpty()) return
         linked.forEach { dao.update(it.copy(category = Categorizer.SELF)) }
         markPaymentsToOwnPayees()
@@ -273,10 +277,12 @@ class TransactionRepository(private val dao: TransactionDao) {
     /**
      * Cleans up broken statement rows left by pre-fix PDF imports (flipped debit/credit or unknown-bank
      * duplicates sharing the same account and UPI ref) and restores categories on payments that were
-     * falsely marked [Categorizer.SELF] because of them. Returns how many rows were repaired or removed.
+     * falsely marked [Categorizer.SELF] because of them. Rows about to be removed go to [backUpRemoved] first.
+     * Returns how many rows were repaired or removed.
      */
-    suspend fun repairStatementSelfTransfers(): Int = ingestLock.withLock {
+    suspend fun repairStatementSelfTransfers(backUpRemoved: suspend (List<Transaction>) -> Unit = {}): Int = ingestLock.withLock {
         val all = dao.all()
+        val accounts = Deduper.AccountBook.of(all)
         val toDelete = linkedSetOf<Transaction>()
 
         val byRef = all.filter { it.upiRef != null }.groupBy { it.upiRef!! }
@@ -286,7 +292,7 @@ class TransactionRepository(private val dao: TransactionDao) {
                 if (s.source != TxnSource.STATEMENT || s in toDelete) continue
                 val unknownBank = s.sourceApp == "${BankStatement.SOURCE_PREFIX}${BankStatement.UNKNOWN_BANK}"
                 val opposite = group.firstOrNull { o ->
-                    o.id != s.id && o !in toDelete && o.amountPaise == s.amountPaise && o.type != s.type && Deduper.sameAccount(s, o)
+                    o.id != s.id && o !in toDelete && o.amountPaise == s.amountPaise && o.type != s.type && Deduper.sameAccount(s, o, accounts)
                 }
                 if (opposite != null) {
                     val otherUnknown = opposite.sourceApp == "${BankStatement.SOURCE_PREFIX}${BankStatement.UNKNOWN_BANK}"
@@ -300,7 +306,7 @@ class TransactionRepository(private val dao: TransactionDao) {
                 }
                 if (unknownBank) {
                     val dup = group.firstOrNull { o ->
-                        o.id != s.id && o !in toDelete && o.amountPaise == s.amountPaise && o.type == s.type && Deduper.sameAccount(s, o)
+                        o.id != s.id && o !in toDelete && o.amountPaise == s.amountPaise && o.type == s.type && Deduper.sameAccount(s, o, accounts)
                     }
                     if (dup != null) toDelete += s
                 }
@@ -311,21 +317,32 @@ class TransactionRepository(private val dao: TransactionDao) {
         val zone = java.time.ZoneId.systemDefault()
         fun dayOf(t: Transaction) = java.time.Instant.ofEpochMilli(t.timestamp).atZone(zone).toLocalDate()
         val namedStatements = all.filter { it.source == TxnSource.STATEMENT && it.sourceApp != unknownPrefix && it !in toDelete }
+        // Each named statement line stands for one unknown-bank copy, so two equal payments on one day both survive
+        // unless the named statement has both too.
+        val usedNamed = mutableSetOf<Long>()
         for (s in all) {
             if (s in toDelete || s.source != TxnSource.STATEMENT || s.sourceApp != unknownPrefix) continue
-            val matchedNamed = namedStatements.any { o ->
-                o.amountPaise == s.amountPaise && o.type == s.type &&
+            val match = namedStatements.firstOrNull { o ->
+                o.id !in usedNamed && o.amountPaise == s.amountPaise && o.type == s.type &&
                     (s.accountLast4 == null || o.accountLast4 == null || s.accountLast4 == o.accountLast4) &&
+                    (s.upiRef == null || o.upiRef == null || s.upiRef == o.upiRef) &&
                     dayOf(s) == dayOf(o)
             }
-            if (matchedNamed) toDelete += s
+            if (match != null) {
+                usedNamed += match.id
+                toDelete += s
+            }
         }
 
-        if (toDelete.isNotEmpty()) dao.deleteAll(toDelete.toList())
+        if (toDelete.isNotEmpty()) {
+            // Saved first, so nothing this cleanup removes is lost for good.
+            backUpRemoved(toDelete.toList())
+            dao.deleteAll(toDelete.toList())
+        }
 
         val remaining = dao.all()
         val remByRef = remaining.filter { it.upiRef != null }.groupBy { it.upiRef!! }
-        val genuinePairs = remByRef.values.flatMap { Deduper.selfTransferPair(it) }.map { it.id }.toSet()
+        val genuinePairs = remByRef.values.flatMap { Deduper.selfTransferPair(it, accounts) }.map { it.id }.toSet()
 
         val genuineSelf = mutableListOf<Transaction>()
         for (r in remaining) {
@@ -403,7 +420,41 @@ class TransactionRepository(private val dao: TransactionDao) {
             insertNew(row.parsed, row.category)
             linkSelfTransfer(row.parsed.upiRef)
         }
+        resolveTruncatedPayeesLocked()
         plan
+    }
+
+    /**
+     * Statement payments whose UPI ID the bank cut short ("gpay-12190447978@ok") get the full ID, or the name a
+     * UPI app gave it, when exactly one known ID fits (see [TruncatedPayee]). Payments still in "Other" also take
+     * the category picked for that payee. Returns how many payments changed.
+     */
+    suspend fun resolveTruncatedPayees(): Int = ingestLock.withLock { resolveTruncatedPayeesLocked() }
+
+    private suspend fun resolveTruncatedPayeesLocked(): Int {
+        val all = dao.all()
+        val known = (dao.payeeNames().map { it.vpa } +
+            all.filter { it.source != TxnSource.STATEMENT }.mapNotNull { t -> t.merchant?.takeIf { '@' in it } })
+            .map { it.trim().lowercase() }
+            .toSet()
+        if (known.isEmpty()) return 0
+        var changed = 0
+        var own: List<String>? = null
+        for (row in all) {
+            if (row.source != TxnSource.STATEMENT) continue
+            val full = TruncatedPayee.expand(row.merchant, known) ?: continue
+            val merchant = dao.payeeName(full) ?: full
+            val category = if (row.type == TxnType.DEBIT && row.category == Categorizer.OTHER) {
+                Categorizer.merchantKey(merchant)?.let { dao.merchantCategory(it) }
+                    ?: Categorizer.merchantKey(full)?.let { dao.merchantCategory(it) }
+                    ?: Categorizer.categorize(row.type, merchant, row.rawText, own ?: ownPayees().also { own = it })
+            } else {
+                row.category
+            }
+            dao.update(row.copy(merchant = merchant, category = category))
+            changed++
+        }
+        return changed
     }
 
     /** Every payment and every split, for a backup. */

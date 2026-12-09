@@ -68,6 +68,7 @@ fun SettingsScreen(
     onTurnOffBackup: () -> Unit,
     lastStatementImport: Long,
     onImportStatement: () -> Unit,
+    onImportGooglePay: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -179,6 +180,14 @@ fun SettingsScreen(
                 info = "Banks don't send an SMS for UPI payments of ₹500 or less. Import your statement now and then " +
                     "(net banking or your bank's app → Statement → download as PDF, Excel, XLS or CSV) and the payments missing here are added. " +
                     "Ones already here are skipped. Only the payments are read: not your address, customer ID or full account number.",
+            )
+            ActionRow(
+                "🏷️", "Name payees from Google Pay history",
+                "Google Takeout file (.zip, HTML or JSON)",
+                onImportGooglePay,
+                info = "Statements and SMS often show a shop only by its UPI ID. On takeout.google.com choose only Google Pay, " +
+                    "export, and pick the downloaded .zip here: payments here are matched to Google Pay's and given the names it shows. " +
+                    "No payments are added, and names you set yourself are kept.",
             )
         }
         Spacer(Modifier.height(16.dp))

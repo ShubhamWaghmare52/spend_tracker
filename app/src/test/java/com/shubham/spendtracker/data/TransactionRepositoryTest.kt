@@ -8,6 +8,7 @@ import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
 import com.shubham.spendtracker.statement.BankStatement
 import com.shubham.spendtracker.statement.StatementLine
+import com.shubham.spendtracker.takeout.GooglePayTakeout
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -270,5 +271,37 @@ class TransactionRepositoryTest {
         val next = repo.ingest(parsed(2500, merchant = "q673238055@ybl", ts = 20_000_000L, sourceApp = "JD-BOBSMS-S"))!!
         assertEquals("Shree Tea Stall", next.merchant)
         assertEquals("Food", next.category)
+    }
+
+    @Test fun googlePayHistoryNamesUpiIdsWithoutAddingPayments() = runBlocking {
+        val bob = "JD-BOBSMS-S"
+        // The user already filed this shop's name under Food, and named another ID on the Sort screen.
+        repo.ingest(parsed(1000, merchant = "Demo Tea Stall", ts = 1_000L, sourceApp = bob))!!.let { repo.setCategory(it, "Food") }
+        val sorted = repo.ingest(parsed(2000, merchant = "q999@ybl", ts = 2_000_000L, sourceApp = bob))!!
+        repo.sortPayee(sorted, "Groceries", "My Grocer")
+        repo.ingest(parsed(4550, merchant = "gpay-12190447978@ok", ts = 10_000_000L, sourceApp = bob))
+        repo.ingest(parsed(9000, merchant = "gpay-12190447978@ok", ts = 50_000_000L, sourceApp = bob))
+        repo.ingest(parsed(3000, merchant = "q999@ybl", ts = 20_000_000L, sourceApp = bob))
+        val before = repo.allOnce().size
+
+        val entries = listOf(
+            GooglePayTakeout.Entry(10_000_000L + 30_000, 4550, TxnType.DEBIT, "Demo Tea Stall", "1234", null),
+            GooglePayTakeout.Entry(20_000_000L, 3000, TxnType.DEBIT, "Google's Grocer Name", null, null),
+            GooglePayTakeout.Entry(90_000_000L, 77700, TxnType.DEBIT, "A Payment Not Here", null, null),
+        )
+        val r = repo.importGooglePayNames(entries)
+
+        assertEquals(before, repo.allOnce().size)
+        assertEquals(2, r.matched)
+        assertEquals(1, r.payees)
+        assertEquals(2, r.named)
+        assertEquals(2, r.categorized)
+        val byTs = repo.allOnce().associateBy { it.timestamp }
+        assertEquals("Demo Tea Stall", byTs[10_000_000L]!!.merchant)
+        assertEquals("Food", byTs[10_000_000L]!!.category)
+        assertEquals("Demo Tea Stall", byTs[50_000_000L]!!.merchant)
+        assertEquals("My Grocer", byTs[20_000_000L]!!.merchant)
+        // Later payments to the ID show the name too.
+        assertEquals("Demo Tea Stall", repo.ingest(parsed(100, merchant = "gpay-12190447978@ok", ts = 99_000_000L, sourceApp = bob))!!.merchant)
     }
 }

@@ -1,0 +1,155 @@
+package com.shubham.spendtracker.takeout
+
+import com.shubham.spendtracker.data.Transaction
+import com.shubham.spendtracker.parser.TxnSource
+import com.shubham.spendtracker.parser.TxnType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/** Made-up Takeout samples in the layout Google writes; no real payments. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class GooglePayTakeoutTest {
+    private val ist = ZoneId.of("Asia/Kolkata")
+    private fun at(y: Int, mo: Int, d: Int, h: Int, mi: Int, s: Int = 0) =
+        LocalDateTime.of(y, mo, d, h, mi, s).atZone(ist).toInstant().toEpochMilli()
+
+    private fun cell(body: String, details: String = "Completed", product: String = "Google Pay") =
+        """<div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid">""" +
+            """<div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">$product<br></p></div>""" +
+            """<div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">$body</div>""" +
+            """<div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1 mdl-typography--text-right"></div>""" +
+            """<div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption"><b>Products:</b><br>&emsp;$product<br>""" +
+            """<b>Details:</b><br>&emsp;$details<br></div></div></div>"""
+
+    private val html = "<html><body><div class=\"mdl-grid\">" +
+        cell("Paid ₹1,299.00 to Sample Electronics Store A101 using Bank Account XXXXXX4321<br>12 Nov 2025, 19:45:12 IST<br>") +
+        cell("Received ₹500.00 from Test Friend using Bank Account XXXXXX4321<br>Nov 13, 2025, 9:05:00 AM IST<br>") +
+        cell("Paid ₹45.50 to Demo Tea Stall<br>4 Sept 2025, 14:30:45 GMT+05:30<br>", details = "Completed<br>&emsp;UPI transaction ID: 512345678901") +
+        cell("Paid ₹200.00 to Failed Shop using Bank Account XXXXXX4321<br>14 Nov 2025, 10:00:00 IST<br>", details = "Failed") +
+        cell("Searched for pizza<br>14 Nov 2025, 10:00:00 IST<br>", product = "Search") +
+        cell("Sent ₹20.00 using Bank Account XXXXXX4321<br>15 Nov 2025, 08:00:00 IST<br>") +
+        "</div></body></html>"
+
+    @Test fun readsMyActivityHtml() {
+        val e = GooglePayTakeout.read(html.toByteArray(), "My Activity.html")
+        assertEquals(4, e.size)
+        val (tea, croma, friend, sent) = e
+        assertEquals(GooglePayTakeout.Entry(at(2025, 9, 4, 14, 30, 45), 4550, TxnType.DEBIT, "Demo Tea Stall", null, "512345678901"), tea)
+        assertEquals(GooglePayTakeout.Entry(at(2025, 11, 12, 19, 45, 12), 129900, TxnType.DEBIT, "Sample Electronics Store A101", "4321", null), croma)
+        assertEquals(GooglePayTakeout.Entry(at(2025, 11, 13, 9, 5), 50000, TxnType.CREDIT, "Test Friend", "4321", null), friend)
+        assertEquals(GooglePayTakeout.Entry(at(2025, 11, 15, 8, 0), 2000, TxnType.DEBIT, null, "4321", null), sent)
+    }
+
+    @Test fun readsMyActivityJson() {
+        val json = """[
+          {"header":"Google Pay","title":"Paid ₹1,299.00 to Sample Electronics Store A101 using Bank Account XXXXXX4321",
+           "time":"2025-11-12T14:15:12.345Z","products":["Google Pay"],"details":[{"name":"Completed"}]},
+          {"header":"Google Pay","title":"Paid ₹80.00 to Nowhere","time":"2025-11-12T15:00:00Z","products":["Google Pay"],"details":[{"name":"Cancelled"}]},
+          {"header":"YouTube","title":"Watched a video","time":"2025-11-12T15:00:00Z","products":["YouTube"]}
+        ]"""
+        val e = GooglePayTakeout.read(json.toByteArray(), "MyActivity.json")
+        assertEquals(listOf(GooglePayTakeout.Entry(at(2025, 11, 12, 19, 45, 12) + 345, 129900, TxnType.DEBIT, "Sample Electronics Store A101", "4321", null)), e)
+    }
+
+    @Test fun readsTheTakeoutZip() {
+        val zip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                z.putNextEntry(ZipEntry("Takeout/archive_browser.html")); z.write("<html></html>".toByteArray()); z.closeEntry()
+                z.putNextEntry(ZipEntry("Takeout/Google Pay/My Activity/My Activity.html")); z.write(html.toByteArray()); z.closeEntry()
+            }
+        }.toByteArray()
+        assertEquals(4, GooglePayTakeout.read(zip, "takeout-20261210T000000Z-001.zip").size)
+    }
+
+    @Test fun refusesFilesWithoutGooglePayActivity() {
+        assertThrows(IllegalArgumentException::class.java) { GooglePayTakeout.read("hello".toByteArray(), "notes.txt") }
+    }
+
+    @Test fun parsesTimeStyles() {
+        assertEquals(at(2025, 11, 12, 19, 45, 12), GooglePayTakeout.parseTime("12 Nov 2025, 19:45:12 IST"))
+        assertEquals(at(2025, 11, 12, 19, 45, 12), GooglePayTakeout.parseTime("Nov 12, 2025, 7:45:12 PM IST"))
+        assertEquals(at(2025, 11, 12, 19, 45, 12), GooglePayTakeout.parseTime("12 Nov 2025, 14:15:12 UTC"))
+        assertEquals(at(2026, 8, 3, 18, 45), GooglePayTakeout.parseTime("3 Aug 2026, 18:45:00 +05:30"))
+        assertNull(GooglePayTakeout.parseTime("Completed"))
+    }
+
+    // ---- matching -----------------------------------------------------------------------------------
+
+    private var nextId = 1L
+    private fun txn(
+        amountPaise: Long,
+        merchant: String?,
+        ts: Long,
+        type: TxnType = TxnType.DEBIT,
+        upiRef: String? = null,
+        source: TxnSource = TxnSource.STATEMENT,
+        last4: String? = "4321",
+    ) = Transaction(nextId++, amountPaise, type, merchant, last4, source, "Statement: Bank of Baroda", ts, upiRef, "Other", "raw")
+
+    private fun entry(amountPaise: Long, name: String?, ts: Long, type: TxnType = TxnType.DEBIT, upiRef: String? = null, last4: String? = "4321") =
+        GooglePayTakeout.Entry(ts, amountPaise, type, name, last4, upiRef)
+
+    @Test fun namesUpiIdsByRefThenTimeAndKeepsKnownNames() {
+        val t0 = at(2025, 11, 12, 19, 45)
+        val existing = listOf(
+            txn(129900, "paytm.d17285514079@", t0 + 60_000), // a minute off: same payment
+            txn(4550, "gpay-12190447978@ok", t0 + 3 * 3600_000, upiRef = "512345678901"), // hours off but same ref
+            txn(9900, "q111@ybl", t0 + 30 * 60_000, source = TxnSource.SMS), // half an hour off: not the same payment
+            txn(30000, "named@okaxis", t0), // already named on the Sort screen
+            txn(7000, "Already Named Shop", t0), // not a UPI ID
+        )
+        val entries = listOf(
+            entry(129900, "Sample Electronics Store A101", t0),
+            entry(4550, "Demo Tea Stall", t0, upiRef = "512345678901"),
+            entry(9900, "Too Late Shop", t0, last4 = null),
+            entry(30000, "Google's Name", t0),
+            entry(7000, "Another Name", t0),
+        )
+        val plan = TakeoutNames.plan(entries, existing, known = setOf("named@okaxis"), zone = ist)
+        assertEquals(
+            mapOf("paytm.d17285514079@" to "Sample Electronics Store A101", "gpay-12190447978@ok" to "Demo Tea Stall"),
+            plan.names,
+        )
+    }
+
+    @Test fun closestPairWinsAndStatementLinesMatchOnTheirDay() {
+        val t0 = at(2025, 11, 12, 10, 0)
+        val a = txn(10000, "a@ybl", t0 + 4 * 60_000, source = TxnSource.SMS)
+        val b = txn(10000, "b@ybl", t0 + 9 * 60_000, source = TxnSource.SMS)
+        val noon = txn(25000, "c@ybl", at(2025, 11, 12, 12, 0)) // statement line with a made-up time
+        val pairs = TakeoutNames.match(
+            listOf(entry(10000, "Shop B", t0 + 8 * 60_000), entry(10000, "Shop A", t0 + 3 * 60_000), entry(25000, "Shop C", at(2025, 11, 12, 18, 30))),
+            listOf(a, b, noon),
+            ist,
+        ).associate { it.second.merchant to it.first.name }
+        assertEquals(mapOf("a@ybl" to "Shop A", "b@ybl" to "Shop B", "c@ybl" to "Shop C"), pairs)
+    }
+
+    @Test fun anIdGooglePayNamesTwoWaysEquallyIsLeftAlone() {
+        val t0 = at(2025, 11, 12, 10, 0)
+        val plan = TakeoutNames.plan(
+            listOf(entry(100, "One", t0), entry(200, "Two", t0 + 3600_000)),
+            listOf(txn(100, "x@ybl", t0), txn(200, "x@ybl", t0 + 3600_000)),
+            emptySet(),
+            ist,
+        )
+        assertEquals(emptyMap<String, String>(), plan.names)
+    }
+
+    @Test fun differentAccountsDontMatch() {
+        val t0 = at(2025, 11, 12, 10, 0)
+        val pairs = TakeoutNames.match(listOf(entry(100, "One", t0, last4 = "9999")), listOf(txn(100, "x@ybl", t0)), ist)
+        assertEquals(0, pairs.size)
+    }
+}

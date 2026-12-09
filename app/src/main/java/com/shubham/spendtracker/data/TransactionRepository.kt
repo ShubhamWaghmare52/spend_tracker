@@ -11,6 +11,8 @@ import com.shubham.spendtracker.parser.TxnType
 import com.shubham.spendtracker.parser.TruncatedPayee
 import com.shubham.spendtracker.statement.BankStatement
 import com.shubham.spendtracker.statement.StatementImport
+import com.shubham.spendtracker.takeout.GooglePayTakeout
+import com.shubham.spendtracker.takeout.TakeoutNames
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -426,6 +428,35 @@ class TransactionRepository(private val dao: TransactionDao) {
     }
 
     suspend fun allOnce(): List<Transaction> = dao.all()
+
+    /** What a Google Pay history import did: entries read, payments matched, and payments named and filed. */
+    data class TakeoutResult(val entries: Int, val matched: Int, val payees: Int, val named: Int, val categorized: Int)
+
+    /**
+     * Names payments known here only by a UPI ID with the names Google Pay's history gives them (see
+     * [TakeoutNames]), remembering each so later payments show it too. Payments still in "Other" take the
+     * category already picked for that name. Adds no payments, and leaves names the user or a UPI app gave alone.
+     */
+    suspend fun importGooglePayNames(entries: List<GooglePayTakeout.Entry>): TakeoutResult = ingestLock.withLock {
+        val before = dao.all()
+        val known = dao.payeeNames().map { it.vpa.lowercase() }.toSet()
+        val plan = TakeoutNames.plan(entries, before, known)
+        var named = 0
+        var categorized = 0
+        for ((id, name) in plan.names) {
+            val rows = before.filter { it.merchant?.trim()?.lowercase() == id }
+            learnPayee(id, name)
+            named += rows.size
+            val remembered = (Categorizer.merchantKey(name)?.let { dao.merchantCategory(it) }
+                ?: Categorizer.merchantKey(id)?.let { dao.merchantCategory(it) }) ?: continue
+            for (row in rows) {
+                if (row.type != TxnType.DEBIT || row.category != Categorizer.OTHER) continue
+                dao.update(row.copy(merchant = name, category = remembered))
+                categorized++
+            }
+        }
+        TakeoutResult(plan.entries, plan.matched, plan.names.size, named, categorized)
+    }
 
     /**
      * Adds a bank statement's payments that aren't recorded yet (see [StatementImport]): the ones with no SMS

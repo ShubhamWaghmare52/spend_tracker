@@ -318,6 +318,9 @@ class MainActivity : FragmentActivity() {
                 val statementLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) app.appScope.launch { importStatement(uri) }
                 }
+                val takeoutLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) app.appScope.launch { importGooglePayHistory(uri) }
+                }
                 val launchStatementPicker = {
                     statementLauncher.launch(
                         arrayOf(
@@ -518,6 +521,9 @@ class MainActivity : FragmentActivity() {
                                 onTurnOffBackup = { AutoBackup.disable(context) },
                                 lastStatementImport = statementState?.lastImportAt ?: 0L,
                                 onImportStatement = launchStatementPicker,
+                                onImportGooglePay = {
+                                    takeoutLauncher.launch(arrayOf("application/zip", "application/x-zip", "application/x-zip-compressed", "application/octet-stream", "text/html", "application/json"))
+                                },
                                 modifier = m,
                             )
                             shownTab == TAB_OVERVIEW -> HomeScreen(
@@ -780,6 +786,33 @@ class MainActivity : FragmentActivity() {
             "Couldn't read the statement"
         } finally {
             withContext(Dispatchers.Main) { importingStatementName = null }
+        }
+        toast(message)
+    }
+
+    /**
+     * Reads Google Pay's history from a Google Takeout export and names payments known here only by a UPI ID.
+     * Adds no payments.
+     */
+    private suspend fun importGooglePayHistory(uri: Uri) {
+        val message = try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("no stream")
+            val name = runCatching {
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            }.getOrNull()
+            val entries = com.shubham.spendtracker.takeout.GooglePayTakeout.read(bytes, name)
+            val r = spendApp.repository.importGooglePayNames(entries)
+            // A toast shows two lines at most, so this stays short.
+            when {
+                r.named > 0 -> "Named ${r.named} ${if (r.named == 1) "payment" else "payments"} (${r.payees} ${if (r.payees == 1) "payee" else "payees"}) from Google Pay" +
+                    (if (r.categorized > 0) " · ${r.categorized} filed" else "")
+                r.matched > 0 -> "Matched ${r.matched} Google Pay payments · none needed a name"
+                else -> "Read ${r.entries} Google Pay payments · none matched a payment here"
+            }
+        } catch (e: IllegalArgumentException) {
+            e.message ?: "That isn't a Google Pay history file"
+        } catch (_: Exception) {
+            "Couldn't read the Google Pay history"
         }
         toast(message)
     }

@@ -69,4 +69,25 @@ class RecurringTest {
         val txns = listOf(pay("me@okaxis", "2026-09-01", 5000, "Self transfer"), pay("me@okaxis", "2026-10-01", 5000, "Self transfer"))
         assertTrue(RecurringDetector.detect(txns, LocalDate.parse("2026-10-05"), zone).isEmpty())
     }
+
+    @Test fun differentShopsOnOnePaymentProviderArentOneBill() {
+        // Two unrelated shops whose QR codes both come from Pine Labs; neither repeats on its own.
+        val txns = listOf(
+            pay("pinelabs.10502981@pineaxis", "2026-10-04", 600, "Other"),
+            pay("pinelabs.10503172@p", "2026-11-04", 640, "Other"),
+            pay("q111111111@ybl", "2026-10-06", 300, "Other"),
+            pay("q222222222@ybl", "2026-11-06", 320, "Other"),
+        )
+        assertTrue(RecurringDetector.detect(txns, LocalDate.parse("2026-12-10"), zone).isEmpty())
+    }
+
+    @Test fun aShopsSeriesIsntMovedOnByAnotherShopOnTheSameProvider() {
+        val txns = listOf(
+            pay("pinelabs.10502981@pineaxis", "2026-09-04", 600, "Other"),
+            pay("pinelabs.10502981@pineaxis", "2026-10-04", 610, "Other"),
+            pay("pinelabs.10509999@pineaxis", "2026-11-03", 620, "Other"), // another shop
+        )
+        val r = RecurringDetector.detect(txns, LocalDate.parse("2026-11-10"), zone).single()
+        assertEquals(LocalDate.parse("2026-10-04"), r.lastPaid)
+    }
 }

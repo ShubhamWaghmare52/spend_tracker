@@ -45,8 +45,10 @@ object RecurringDetector {
         return kept.sortedBy { it.nextDue }
     }
 
-    // Banks name the same payee differently over time ("AIRTEL PAYMENTS BANK LIMI", then "Airtel").
-    private fun alias(merchant: String) = merchant.lowercase().split(Regex("[^a-z]+")).firstOrNull { it.length >= 3 }
+    // Banks name the same payee differently over time ("AIRTEL PAYMENTS BANK LIMI", then "Airtel"). A UPI ID
+    // has none: its first word is the payment provider ("pinelabs.105…@pineaxis", "q67…@ybl"), shared by many shops.
+    private fun alias(merchant: String) =
+        if ('@' in merchant) null else merchant.lowercase().split(Regex("[^a-z]+")).firstOrNull { it.length >= 3 }
 
     private fun similar(a: Long, b: Long) = maxOf(a, b) <= minOf(a, b) * MAX_SPREAD
 

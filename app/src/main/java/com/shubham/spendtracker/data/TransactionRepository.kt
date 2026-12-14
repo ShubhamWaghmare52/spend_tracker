@@ -133,9 +133,10 @@ class TransactionRepository(private val dao: TransactionDao) {
     private suspend fun ownPayees(): List<String> = Categorizer.ownPayees(dao.inCategory(Categorizer.SELF))
 
     private suspend fun insertNew(parsed: ParsedTxn, category: String? = null): Transaction {
-        // A UPI ID a UPI app has named before shows that name; a category picked under either is kept.
-        // Also IDs a statement cut before the "@", once the user has named them.
+        // A UPI ID a UPI app has named before shows that name; a multi-word merchant renamed by the user
+        // inherits its alias too; a category picked under either is kept.
         val known = parsed.merchant?.takeIf { ' ' !in it.trim() }?.let { dao.payeeName(it.trim().lowercase()) }
+            ?: parsed.merchant?.takeIf { '@' !in it }?.let { Categorizer.merchantKey(it)?.let { k -> dao.merchantAlias(k) } }
         val merchant = known ?: parsed.merchant
         val remembered = if (parsed.type == TxnType.DEBIT) {
             Categorizer.merchantKey(merchant)?.let { dao.merchantCategory(it) }
@@ -414,7 +415,11 @@ class TransactionRepository(private val dao: TransactionDao) {
             dao.payeeNames()
                 .filter { it.name.equals(old, ignoreCase = true) || it.vpa.equals(oldLower, ignoreCase = true) }
                 .forEach { dao.savePayeeName(it.copy(name = newName)) }
+            dao.merchantAliases()
+                .filter { it.name.equals(old, ignoreCase = true) }
+                .forEach { dao.saveMerchantAlias(it.copy(name = newName)) }
             if (' ' !in old) dao.savePayeeName(PayeeName(oldLower, newName))
+            if ('@' !in oldLower) Categorizer.merchantKey(old)?.let { dao.saveMerchantAlias(MerchantAlias(it, newName)) }
             dao.renamePayee(oldLower, newName)
             if (txn.type == TxnType.DEBIT) {
                 val oldCat = Categorizer.merchantKey(old)?.let { dao.merchantCategory(it) }
@@ -426,9 +431,12 @@ class TransactionRepository(private val dao: TransactionDao) {
         }
     }
 
-    /** Remembers [name] for the UPI ID [vpa] and shows it on past payments still named by the ID. */
+    /** Remembers [name] for the UPI ID or merchant [vpa] and shows it on past payments. */
     private suspend fun learnPayee(vpa: String, name: String) {
-        if (dao.payeeName(vpa) != name) dao.savePayeeName(PayeeName(vpa, name))
+        if (' ' !in vpa && dao.payeeName(vpa) != name) dao.savePayeeName(PayeeName(vpa, name))
+        if ('@' !in vpa) Categorizer.merchantKey(vpa)?.let { key ->
+            if (dao.merchantAlias(key) != name) dao.saveMerchantAlias(MerchantAlias(key, name))
+        }
         dao.renamePayee(vpa, name)
     }
 

@@ -342,4 +342,26 @@ class TransactionRepositoryTest {
             freshDb.close()
         }
     }
+
+    @Test fun multiWordMerchantRenamePersistsAcrossFuturePayments() = runBlocking {
+        val first = repo.ingest(parsed(50000, merchant = "SHRI GANESH TRAVELS", ts = 1_000L, sourceApp = "JD-BOBSMS-S"))!!
+        repo.renamePayee(first, "Ganesh Travels")
+        assertEquals("Ganesh Travels", repo.allOnce().single().merchant)
+
+        // Future payment with spaces (or different casing/punctuation) gets the alias automatically.
+        val second = repo.ingest(parsed(60000, merchant = "Shri Ganesh Travels", ts = 2_000_000L, sourceApp = "JD-BOBSMS-S"))!!
+        assertEquals("Ganesh Travels", second.merchant)
+
+        // Updating the display name updates the alias for subsequent payments too.
+        repo.renamePayee(second, "Ganesh Bus")
+        val third = repo.ingest(parsed(70000, merchant = "SHRI GANESH TRAVELS", ts = 3_000_000L, sourceApp = "JD-BOBSMS-S"))!!
+        assertEquals("Ganesh Bus", third.merchant)
+
+        // Multi-word rename via Sort screen persists too.
+        val sorted = repo.ingest(parsed(25000, merchant = "NEW BOMBAY BAKERY", ts = 4_000_000L, sourceApp = "JD-BOBSMS-S"))!!
+        repo.sortPayee(sorted, "Food", "Bombay Bakery")
+        val fourth = repo.ingest(parsed(30000, merchant = "New Bombay Bakery", ts = 5_000_000L, sourceApp = "JD-BOBSMS-S"))!!
+        assertEquals("Bombay Bakery", fourth.merchant)
+        assertEquals("Food", fourth.category)
+    }
 }

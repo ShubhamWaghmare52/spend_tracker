@@ -76,6 +76,16 @@ data class PayeeName(
     val name: String,
 )
 
+/**
+ * Display name the user picked for a multi-word or punctuated merchant ("SHRI GANESH TRAVELS" →
+ * "Ganesh Travels"), keyed by normalized merchant key so future payments inherit it.
+ */
+@Entity(tableName = "merchant_aliases")
+data class MerchantAlias(
+    @PrimaryKey val aliasKey: String,
+    val name: String,
+)
+
 object Tags {
     fun parse(raw: String?): List<String> =
         raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }

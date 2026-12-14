@@ -432,4 +432,21 @@ class TransactionRepositoryTest {
         repo.sortPayee(a, "Food", "Shree Tea Stall")
         assertEquals(listOf("Shree Tea Stall", "Shree Tea Stall"), repo.allOnce().sortedBy { it.timestamp }.map { it.merchant })
     }
+
+    @Test fun notificationOnlyRenameSurvivesBackupRestore() = runBlocking {
+        val note = com.shubham.spendtracker.parser.NotificationParser.parseText("Google Pay", "Paid ₹500 to SHRI GANESH TRAVELS", 1_000L)!!
+        val first = repo.ingest(note)!!
+        repo.renamePayee(first, "Ganesh Travels")
+        val csv = repo.backupCsv().first
+        val freshDb = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            val freshRepo = TransactionRepository(freshDb.transactions())
+            assertEquals(1, freshRepo.importBackup(CsvBackup.read(csv)))
+            val later = com.shubham.spendtracker.parser.NotificationParser.parseText("Google Pay", "Paid ₹700 to SHRI GANESH TRAVELS", 2_000_000L)!!
+            assertEquals("Ganesh Travels", freshRepo.ingest(later)!!.merchant)
+        } finally {
+            freshDb.close()
+        }
+    }
 }

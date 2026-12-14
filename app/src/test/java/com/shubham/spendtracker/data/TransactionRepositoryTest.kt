@@ -414,4 +414,15 @@ class TransactionRepositoryTest {
             freshDb.close()
         }
     }
+
+    @Test fun historyScanLearnsNoAliasesWhenNothingWasRenamed() = runBlocking {
+        val ts = LocalDate.of(2026, 11, 1).atTime(10, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        // A bank SMS merged with the UPI app's own (differently spelled) name for the same payment.
+        val rawSms = "Rs.200.00 debited from A/C XXXXXX1319 and credited to CAFE COFFEE DAY LTD on 01-11-26. Ref 650000000111."
+        repo.ingest(ParsedTxn(20000, TxnType.DEBIT, "CAFE COFFEE DAY LTD", "1319", "650000000111", ts, TxnSource.SMS, "JD-BOBSMS-S", rawSms))
+        repo.ingest(parsed(20000, TxnType.DEBIT, "Cafe", last4 = null, upiRef = null, ts = ts + 5_000, source = TxnSource.NOTIFICATION, sourceApp = "Google Pay"))
+        repo.ingest(parsed(9900, merchant = "SHRI SAI TRAVELS", ts = ts + 86_400_000L, sourceApp = "JD-BOBSMS-S"))
+        repo.learnPayeeNamesFromHistory()
+        assertEquals(emptyList<MerchantAlias>(), db.transactions().merchantAliases())
+    }
 }

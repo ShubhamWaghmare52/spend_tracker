@@ -364,4 +364,23 @@ class TransactionRepositoryTest {
         assertEquals("Bombay Bakery", fourth.merchant)
         assertEquals("Food", fourth.category)
     }
+
+    @Test fun renameByNormalizedKeyCoversSpellingVariantsWithoutMergingVpas() = runBlocking {
+        val a = repo.ingest(parsed(3000, merchant = "SHREE-TEA", ts = 1_000L, sourceApp = "JD-BOBSMS-S"))!!
+        repo.ingest(parsed(4000, merchant = "Shree Tea", ts = 2_000_000L, sourceApp = "JD-BOBSMS-S"))
+        repo.ingest(parsed(5000, merchant = "shree.tea", ts = 3_000_000L, sourceApp = "JD-BOBSMS-S"))
+        repo.ingest(parsed(6000, merchant = "a.b@ybl", ts = 4_000_000L, sourceApp = "JD-BOBSMS-S"))
+        repo.ingest(parsed(7000, merchant = "ab@ybl", ts = 5_000_000L, sourceApp = "JD-BOBSMS-S"))
+
+        repo.renamePayee(a, "Shree Tea Stall")
+        repo.renamePayee(repo.allOnce().single { it.timestamp == 4_000_000L }, "A B Shop")
+
+        val byTs = repo.allOnce().associateBy { it.timestamp }
+        assertEquals("Shree Tea Stall", byTs[1_000L]!!.merchant)
+        assertEquals("Shree Tea Stall", byTs[2_000_000L]!!.merchant)
+        assertEquals("Shree Tea Stall", byTs[3_000_000L]!!.merchant)
+        assertEquals("A B Shop", byTs[4_000_000L]!!.merchant)
+        // Distinct VPAs that only differ by a dot are not merged.
+        assertEquals("ab@ybl", byTs[5_000_000L]!!.merchant)
+    }
 }

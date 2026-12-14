@@ -420,7 +420,7 @@ class TransactionRepository(private val dao: TransactionDao) {
                 .forEach { dao.saveMerchantAlias(it.copy(name = newName)) }
             if (' ' !in old) dao.savePayeeName(PayeeName(oldLower, newName))
             if ('@' !in oldLower) Categorizer.merchantKey(old)?.let { dao.saveMerchantAlias(MerchantAlias(it, newName)) }
-            dao.renamePayee(oldLower, newName)
+            renameMatchingMerchant(old, newName)
             if (txn.type == TxnType.DEBIT) {
                 val oldCat = Categorizer.merchantKey(old)?.let { dao.merchantCategory(it) }
                 val newKey = Categorizer.merchantKey(newName)
@@ -437,7 +437,21 @@ class TransactionRepository(private val dao: TransactionDao) {
         if ('@' !in vpa) Categorizer.merchantKey(vpa)?.let { key ->
             if (dao.merchantAlias(key) != name) dao.saveMerchantAlias(MerchantAlias(key, name))
         }
-        dao.renamePayee(vpa, name)
+        renameMatchingMerchant(vpa, name)
+    }
+
+    /** Renames every payment matching [old] by normalized merchant key (for names) or exact VPA. */
+    private suspend fun renameMatchingMerchant(old: String, newName: String) {
+        val oldLower = old.trim().lowercase()
+        val key = Categorizer.merchantKey(old)
+        if ('@' in oldLower || key == null) {
+            dao.renamePayee(oldLower, newName)
+            return
+        }
+        val ids = dao.withMerchant()
+            .filter { it.merchant?.let { m -> '@' !in m && Categorizer.merchantKey(m) == key } == true }
+            .map { it.id }
+        if (ids.isNotEmpty()) ids.chunked(500).forEach { dao.setMerchantForIds(it, newName) }
     }
 
     /**

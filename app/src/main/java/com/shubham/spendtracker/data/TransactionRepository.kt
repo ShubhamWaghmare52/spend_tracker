@@ -394,7 +394,7 @@ class TransactionRepository(private val dao: TransactionDao) {
         setCategory(txn, category)
         val id = txn.merchant?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return
         val newName = name?.trim()?.replace(Regex("""\s+"""), " ")?.takeIf { it.isNotEmpty() && !it.equals(txn.merchant?.trim(), ignoreCase = true) } ?: return
-        ingestLock.withLock { learnPayee(id, newName) }
+        ingestLock.withLock { learnPayee(id, newName, byKey = true) }
         if (txn.type == TxnType.DEBIT) Categorizer.merchantKey(newName)?.let { dao.saveMerchantCategory(MerchantCategory(it, category)) }
     }
 
@@ -437,12 +437,12 @@ class TransactionRepository(private val dao: TransactionDao) {
     }
 
     /** Remembers [name] for the UPI ID or merchant [vpa] and shows it on past payments. */
-    private suspend fun learnPayee(vpa: String, name: String) {
+    private suspend fun learnPayee(vpa: String, name: String, byKey: Boolean = false) {
         if (' ' !in vpa && dao.payeeName(vpa) != name) dao.savePayeeName(PayeeName(vpa, name))
         if ('@' !in vpa) Categorizer.merchantKey(vpa)?.let { key ->
             if (dao.merchantAlias(key) != name) dao.saveMerchantAlias(MerchantAlias(key, name))
         }
-        dao.renamePayee(vpa, name)
+        if (byKey) renameMatchingMerchant(vpa, name) else dao.renamePayee(vpa, name)
     }
 
     /** Renames every payment matching [old] by normalized merchant key (for names) or exact VPA. */

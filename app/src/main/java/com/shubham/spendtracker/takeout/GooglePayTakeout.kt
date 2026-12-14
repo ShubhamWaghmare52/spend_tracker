@@ -239,7 +239,7 @@ object GooglePayTakeout {
             val name = partyRaw?.let { raw ->
                 // Description column may hold a full phrase ("Paid ₹250 to Swiggy") or just the payee ("Swiggy").
                 entry(listOf(raw), emptyList(), ts)?.name ?: partyPhrase.find(raw)?.groupValues?.get(1)?.let(::clean)?.takeIf { it.isNotEmpty() }
-                    ?: raw.takeUnless { genericDescription.containsMatchIn(it) }
+                    ?: raw.takeUnless(::isGenericDescription)
             }
             val method = methodCol?.let { row.getOrNull(it) }
             val last4 = method?.let { Regex("""(\d{4})\D*$""").find(normalizeDigits(it))?.groupValues?.get(1) }
@@ -249,13 +249,18 @@ object GooglePayTakeout {
     }
 
     // A description like "Bill payment" says what happened, not who was paid, so it must not name anyone.
-    private val genericDescription = Regex(
-        """\b(payments?|transactions?|transfers?|bills?|recharge|upi|money|paid|sent|received|refunds?|cashback|rewards?|wallet|balance)\b""",
-        RegexOption.IGNORE_CASE,
+    // Play, YouTube and other Google purchases can sit in the same file; they are not UPI payments.
+    private val otherGoogleProduct = Regex("""\b(play|youtube|google one|store|workspace|cloud|ads|fi)\b""", RegexOption.IGNORE_CASE)
+
+    private val genericWords = setOf(
+        "payment", "payments", "transaction", "transactions", "transfer", "transfers", "bill", "bills", "recharge", "upi",
+        "money", "paid", "sent", "received", "refund", "refunds", "cashback", "reward", "rewards", "wallet", "balance",
+        "to", "from", "for", "of", "via", "on", "online", "mobile", "the", "a",
     )
 
-    // Play, YouTube and other Google purchases can sit in the same file; they are not UPI payments.
-    private val otherGoogleProduct = Regex("""play|youtube|google one|store|workspace|cloud|ads|fi\b""", RegexOption.IGNORE_CASE)
+    /** True when every word only says what happened ("Bill payment"); "Airtel Payments Bank" still names someone. */
+    private fun isGenericDescription(text: String) =
+        text.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }.all { it in genericWords }
 
     // "Paid to Chai Point", "Received from Raj": the words before the name are not part of it.
     private val partyPhrase = Regex("""^(?:paid|sent|received|payment|money)?\s*(?:to|from|for)\s+(.+)$""", RegexOption.IGNORE_CASE)

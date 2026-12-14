@@ -523,7 +523,15 @@ class MainActivity : FragmentActivity() {
                                 onTurnOffBackup = { AutoBackup.disable(context) },
                                 lastStatementImport = statementState?.lastImportAt ?: 0L,
                                 onImportStatement = launchStatementPicker,
-                                onShowHiddenRepeating = { com.shubham.spendtracker.data.DismissedRecurring.clear(context) },
+                                onShowHiddenRepeating = {
+                                    val n = com.shubham.spendtracker.data.DismissedRecurring.keys(context).value.orEmpty().size
+                                    com.shubham.spendtracker.data.DismissedRecurring.clear(context)
+                                    Toast.makeText(
+                                        context,
+                                        if (n == 0) "No hidden repeating payments" else "Brought back $n repeating ${if (n == 1) "payment" else "payments"}",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
                                 onImportGooglePay = {
                                     takeoutLauncher.launch(
                                         arrayOf(

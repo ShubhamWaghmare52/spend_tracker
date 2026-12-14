@@ -195,7 +195,8 @@ object GooglePayTakeout {
         val rows = parseCsvRows(text).filter { r -> r.any { it.isNotBlank() } }
         if (rows.size < 2) return null
         val headers = rows.first().map { clean(it).lowercase() }
-        fun col(vararg names: String): Int? = headers.indexOfFirst { h -> names.any { h == it || it in h } }.takeIf { it >= 0 }
+        // Short names must match a whole header: "to" is inside "total", "ref" inside "preferred".
+        fun col(vararg names: String): Int? = headers.indexOfFirst { h -> names.any { h == it || (it.length > 3 && it in h) } }.takeIf { it >= 0 }
 
         val timeCol = col("time", "date") ?: return null
         val amountCol = col("amount") ?: return null
@@ -227,7 +228,8 @@ object GooglePayTakeout {
             }
             val name = partyRaw?.let { raw ->
                 // Description column may hold a full phrase ("Paid ₹250 to Swiggy") or just the payee ("Swiggy").
-                entry(listOf(raw), emptyList(), ts)?.name ?: raw
+                entry(listOf(raw), emptyList(), ts)?.name ?: partyPhrase.find(raw)?.groupValues?.get(1)?.let(::clean)?.takeIf { it.isNotEmpty() }
+                    ?: raw.takeUnless { genericDescription.containsMatchIn(it) }
             }
             val method = methodCol?.let { row.getOrNull(it) }
             val last4 = method?.let { Regex("""(\d{4})\D*$""").find(normalizeDigits(it))?.groupValues?.get(1) }
@@ -235,6 +237,15 @@ object GooglePayTakeout {
             Entry(ts, kotlin.math.abs(signedPaise), type, name, last4, ref)
         }
     }
+
+    // A description like "Bill payment" says what happened, not who was paid, so it must not name anyone.
+    private val genericDescription = Regex(
+        """\b(payments?|transactions?|transfers?|bills?|recharge|upi|money|paid|sent|received|refunds?|cashback|rewards?|wallet|balance)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    // "Paid to Chai Point", "Received from Raj": the words before the name are not part of it.
+    private val partyPhrase = Regex("""^(?:paid|sent|received|payment|money)?\s*(?:to|from|for)\s+(.+)$""", RegexOption.IGNORE_CASE)
 
     private fun parseCsvRows(text: String): List<List<String>> {
         val rows = mutableListOf<List<String>>()
@@ -272,7 +283,7 @@ object GooglePayTakeout {
     )
     // Hindi / Marathi: "Swiggy को ₹250.00 का भुगतान किया", "Raj से ₹500.00 मिले", "Swiggy ला ₹250.00 दिले", "Raj कडून ₹500.00 मिळाले"
     private val indicAction = Regex(
-        """^(?:.*?खो|.*?उपयोग करके|.*?वापरून)?\s*(.+?)\s+(को|से|ला|कडून)\s+(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)(.*)$""",
+        """^(?:.*?उपयोग करके|.*?वापरून)?\s*(.+?)\s+(को|से|ला|कडून)\s+(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)(.*)$""",
         RegexOption.IGNORE_CASE,
     )
     private val indicBareAction = Regex(
@@ -431,10 +442,14 @@ object GooglePayTakeout {
         val minute = c.groupValues[3].toInt()
         val second = c.groupValues[4].toIntOrNull() ?: 0
         val marker = (c.groupValues[1].ifEmpty { c.groupValues[5] }).lowercase().replace(".", "")
-        val isPm = marker == "pm" || marker == "अपराह्न" || marker == "दुपारी" || marker == "संध्याकाळी" || marker == "रात्री"
+        val isPm = marker == "pm" || marker == "अपराह्न" || marker == "दुपारी" || marker == "संध्याकाळी"
         val isAm = marker == "am" || marker == "पूर्वाह्न" || marker == "सकाळी"
         if (isPm && hour < 12) hour += 12
         if (isAm && hour == 12) hour = 0
+        // Marathi "रात्री" (night) spans 8 pm to about 3 am: 12 is midnight and 1 to 3 are after it.
+        if (marker == "रात्री") {
+            if (hour == 12) hour = 0 else if (hour >= 4 && hour < 12) hour += 12
+        }
         val zone = zoneOf(c.groupValues[6]) ?: return null
         return runCatching {
             LocalDate.of(year, month, day).atTime(LocalTime.of(hour, minute, second)).atZone(zone).toInstant().toEpochMilli()

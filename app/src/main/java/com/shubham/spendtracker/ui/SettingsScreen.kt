@@ -73,6 +73,7 @@ fun SettingsScreen(
     lastStatementImport: Long,
     onImportStatement: () -> Unit,
     onImportGooglePay: () -> Unit,
+    onShowHiddenRepeating: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -193,6 +194,12 @@ fun SettingsScreen(
                 info = "Statements and SMS often show a shop only by its UPI ID. On takeout.google.com choose only Google Pay, " +
                     "export, and pick the downloaded .zip here: payments here are matched to Google Pay's and given the names it shows. " +
                     "No payments are added, and names you set yourself are kept.",
+            )
+            Divider()
+            ActionRow(
+                "🔁", "Show hidden repeating payments",
+                "Bring back ones you marked \"Not recurring\"",
+                onShowHiddenRepeating,
             )
         }
         Spacer(Modifier.height(16.dp))

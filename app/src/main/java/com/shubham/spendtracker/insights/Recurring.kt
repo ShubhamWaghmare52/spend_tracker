@@ -9,7 +9,7 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 enum class Cadence(val range: IntRange, val minCount: Int, val staleAfterDays: Long) {
-    WEEKLY(6..8, minCount = 3, staleAfterDays = 4),
+    WEEKLY(6..8, minCount = 4, staleAfterDays = 4),
     MONTHLY(25..35, minCount = 2, staleAfterDays = 10),
     YEARLY(355..375, minCount = 2, staleAfterDays = 20),
     ;

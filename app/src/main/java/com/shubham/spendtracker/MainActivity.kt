@@ -523,6 +523,7 @@ class MainActivity : FragmentActivity() {
                                 onTurnOffBackup = { AutoBackup.disable(context) },
                                 lastStatementImport = statementState?.lastImportAt ?: 0L,
                                 onImportStatement = launchStatementPicker,
+                                onShowHiddenRepeating = { com.shubham.spendtracker.data.DismissedRecurring.clear(context) },
                                 onImportGooglePay = {
                                     takeoutLauncher.launch(
                                         arrayOf(
@@ -758,7 +759,7 @@ class MainActivity : FragmentActivity() {
             if (displayName != null) withContext(Dispatchers.Main) { importingStatementName = displayName }
             data to displayName
         } catch (_: Exception) {
-            withContext(Dispatchers.Main) { importingStatementName = null }
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { importingStatementName = null }
             toast("Couldn't read the statement")
             return
         }
@@ -799,7 +800,7 @@ class MainActivity : FragmentActivity() {
             withContext(Dispatchers.Main) { pendingPdf = null }
             "Couldn't read the statement"
         } finally {
-            withContext(Dispatchers.Main) { importingStatementName = null }
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { importingStatementName = null }
         }
         toast(message)
     }

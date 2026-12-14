@@ -383,4 +383,35 @@ class TransactionRepositoryTest {
         // Distinct VPAs that only differ by a dot are not merged.
         assertEquals("ab@ybl", byTs[5_000_000L]!!.merchant)
     }
+
+    @Test fun renamingBackToUpiIdClearsLearnedNameSoTakeoutCanNameItAgain() = runBlocking {
+        val ts = 10_000_000L
+        val sms = repo.ingest(parsed(5000, merchant = "q888999@ybl", ts = ts, sourceApp = "JD-BOBSMS-S"))!!
+        repo.renamePayee(sms, "Temp Name")
+        repo.renamePayee(repo.allOnce().single(), "q888999@ybl")
+        assertEquals(null, db.transactions().payeeName("q888999@ybl"))
+        assertEquals(emptyList<MerchantAlias>(), db.transactions().merchantAliases())
+        val r = repo.importGooglePayNames(listOf(GooglePayTakeout.Entry(ts, 5000, TxnType.DEBIT, "Real Shop", null, null)))
+        assertEquals(1, r.named)
+        assertEquals("Real Shop", repo.allOnce().single().merchant)
+    }
+
+    @Test fun multiWordRenameSurvivesBackupRestore() = runBlocking {
+        val rawSms = "Rs.500.00 debited from A/C XXXXXX1319 and credited to SHRI GANESH TRAVELS on 03-11-26. Ref 650000000889."
+        val first = repo.ingest(
+            ParsedTxn(50000, TxnType.DEBIT, "SHRI GANESH TRAVELS", "1319", "650000000889", 1_000L, TxnSource.SMS, "JD-BOBSMS-S", rawSms),
+        )!!
+        repo.renamePayee(first, "Ganesh Travels")
+        val csv = repo.backupCsv().first
+        val freshDb = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            val freshRepo = TransactionRepository(freshDb.transactions())
+            assertEquals(1, freshRepo.importBackup(CsvBackup.read(csv)))
+            val later = freshRepo.ingest(parsed(60000, merchant = "SHRI GANESH TRAVELS", ts = 2_000_000L, sourceApp = "JD-BOBSMS-S"))!!
+            assertEquals("Ganesh Travels", later.merchant)
+        } finally {
+            freshDb.close()
+        }
+    }
 }

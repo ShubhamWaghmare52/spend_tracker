@@ -8,7 +8,20 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
-/** A payment that repeats roughly every month: EMIs, recharges, subscriptions, rent. */
+enum class Cadence(val range: IntRange, val minCount: Int, val staleAfterDays: Long) {
+    WEEKLY(6..8, minCount = 3, staleAfterDays = 4),
+    MONTHLY(25..35, minCount = 2, staleAfterDays = 10),
+    YEARLY(355..375, minCount = 2, staleAfterDays = 20),
+    ;
+
+    fun next(from: LocalDate): LocalDate = when (this) {
+        WEEKLY -> from.plusWeeks(1)
+        MONTHLY -> from.plusMonths(1)
+        YEARLY -> from.plusYears(1)
+    }
+}
+
+/** A payment that repeats regularly: weekly subscriptions/deliveries, monthly EMIs/bills, or yearly renewals. */
 data class RecurringPayment(
     val merchant: String,
     val category: String,
@@ -17,27 +30,39 @@ data class RecurringPayment(
     val lastPaid: LocalDate,
     val nextDue: LocalDate,
     val count: Int,
+    val cadence: Cadence = Cadence.MONTHLY,
 ) {
     fun daysUntilDue(today: LocalDate) = ChronoUnit.DAYS.between(today, nextDue).toInt()
+
+    val dismissKey: String
+        get() = "${Categorizer.merchantKey(merchant) ?: merchant.trim().lowercase()}:${cadence.name}"
+
+    val monthlyEquivalentPaise: Long
+        get() = when (cadence) {
+            Cadence.WEEKLY -> typicalPaise * 52 / 12
+            Cadence.MONTHLY -> typicalPaise
+            Cadence.YEARLY -> typicalPaise / 12
+        }
 }
 
 object RecurringDetector {
-    private val MONTHLY = 25..35
-
     // Amounts may vary a little (e.g. a bill), but not wildly.
     private const val MAX_SPREAD = 1.25
 
-    // Past this many days overdue we assume it stopped (cancelled subscription, paid-off loan).
-    private const val STALE_AFTER_DAYS = 10
-
-    fun detect(txns: List<Transaction>, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<RecurringPayment> {
+    fun detect(
+        txns: List<Transaction>,
+        today: LocalDate,
+        zone: ZoneId = ZoneId.systemDefault(),
+        dismissed: Set<String> = emptySet(),
+    ): List<RecurringPayment> {
         val debits = txns.filter { it.type == TxnType.DEBIT && it.category != Categorizer.SELF && it.merchant != null }
         val found = debits
             .groupBy { Categorizer.merchantKey(it.merchant) ?: it.merchant!! }
             .values
             .mapNotNull { group -> analyse(group, zone) }
             .map { catchUp(it, debits, zone) }
-            .filter { ChronoUnit.DAYS.between(it.nextDue, today) <= STALE_AFTER_DAYS }
+            .filter { ChronoUnit.DAYS.between(it.nextDue, today) <= it.cadence.staleAfterDays }
+            .filterNot { it.dismissKey in dismissed }
             .sortedByDescending { it.lastPaid }
         // The same bill can appear under two series; keep the most recent one.
         val kept = mutableListOf<RecurringPayment>()
@@ -70,18 +95,19 @@ object RecurringDetector {
     private fun similar(a: Long, b: Long) = maxOf(a, b) <= minOf(a, b) * MAX_SPREAD
 
     private fun sameBill(a: RecurringPayment, b: RecurringPayment) =
-        alias(a.merchant) != null && alias(a.merchant) == alias(b.merchant) && similar(a.typicalPaise, b.typicalPaise)
+        a.cadence == b.cadence && alias(a.merchant) != null && alias(a.merchant) == alias(b.merchant) && similar(a.typicalPaise, b.typicalPaise)
 
     /** Moves the series forward if a later payment of a similar amount went out under another name. */
     private fun catchUp(r: RecurringPayment, debits: List<Transaction>, zone: ZoneId): RecurringPayment {
         val a = alias(r.merchant) ?: return r
+        val minGap = (r.cadence.range.first - 5).coerceAtLeast(1).toLong()
         val laterDays = debits
             .filter { alias(it.merchant!!) == a && similar(it.amountPaise, r.typicalPaise) }
             .map { Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate() }
-            .filter { it.isAfter(r.lastPaid.plusDays(MONTHLY.first.toLong() - 5)) }
+            .filter { it.isAfter(r.lastPaid.plusDays(minGap)) }
             .distinct()
         val later = laterDays.maxOrNull() ?: return r
-        return r.copy(lastPaid = later, nextDue = later.plusMonths(1), count = r.count + laterDays.size)
+        return r.copy(lastPaid = later, nextDue = r.cadence.next(later), count = r.count + laterDays.size)
     }
 
     private fun analyse(group: List<Transaction>, zone: ZoneId): RecurringPayment? {
@@ -93,14 +119,15 @@ object RecurringDetector {
 
         val days = byDay.keys.toList()
         val intervals = days.zipWithNext { a, b -> ChronoUnit.DAYS.between(a, b).toInt() }
-        if (intervals.any { it !in MONTHLY }) return null
+        val cadence = Cadence.entries.firstOrNull { c ->
+            byDay.size >= c.minCount && intervals.all { it in c.range }
+        } ?: return null
 
         val amounts = byDay.values.sorted()
         if (amounts.last() > amounts.first() * MAX_SPREAD) return null
 
         val interval = intervals.sorted()[intervals.size / 2]
-        // Monthly bills land on the same date each month, whatever the month's length.
-        val next = days.last().plusMonths(1)
+        val next = cadence.next(days.last())
 
         val latest = group.maxBy { it.timestamp }
         return RecurringPayment(
@@ -111,6 +138,7 @@ object RecurringDetector {
             lastPaid = days.last(),
             nextDue = next,
             count = byDay.size,
+            cadence = cadence,
         )
     }
 }

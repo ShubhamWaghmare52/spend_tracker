@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.shubham.spendtracker.data.DismissedGaps
+import com.shubham.spendtracker.data.DismissedRecurring
 import com.shubham.spendtracker.insights.AccountBalance
 import com.shubham.spendtracker.insights.BalanceGap
 import com.shubham.spendtracker.insights.Balances
@@ -53,17 +54,18 @@ class OverviewViewModel(app: Application) : AndroidViewModel(app) {
         app.spendApp.repository.transactions,
         app.spendApp.repository.upcoming,
         DismissedGaps.keys(app).filterNotNull(),
+        DismissedRecurring.keys(app).filterNotNull(),
         today,
-    ) { txns, notices, dismissed, day ->
+    ) { txns, notices, dismissedGaps, dismissedRecurring, day ->
         val now = System.currentTimeMillis()
         val balances = Balances.latest(txns)
         OverviewInsights(
             today = day,
             balances = balances,
             upcoming = Upcoming.pending(notices, txns, balances, now),
-            gaps = Balances.gaps(txns, since = now - 30L * 24 * 60 * 60 * 1000).filter { g -> dismissed.none(g::sameAs) }.take(3),
+            gaps = Balances.gaps(txns, since = now - 30L * 24 * 60 * 60 * 1000).filter { g -> dismissedGaps.none(g::sameAs) }.take(3),
             savings = Savings.lastMonths(txns, YearMonth.from(day)),
-            recurring = RecurringDetector.detect(txns, day),
+            recurring = RecurringDetector.detect(txns, day, dismissed = dismissedRecurring),
             review = Wrapped.compute(txns, Wrapped.monthFor(day)),
             unsorted = uncategorisedCount(txns),
         )

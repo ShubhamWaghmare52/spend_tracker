@@ -215,6 +215,10 @@ private fun EyeToggle(hidden: Boolean, onClick: () -> Unit) {
             .minimumInteractiveComponentSize() // 48dp tap target around the small glyph
             .clip(RoundedCornerShape(50))
             .clickable(onClickLabel = if (hidden) "Show amounts" else "Hide amounts", onClick = onClick)
+            .clearAndSetSemantics {
+                contentDescription = if (hidden) "Show amounts" else "Hide amounts"
+                role = Role.Button
+            }
             .padding(6.dp),
     ) {
         Canvas(Modifier.size(18.dp)) {

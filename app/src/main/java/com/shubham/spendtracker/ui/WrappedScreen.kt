@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -108,8 +109,19 @@ fun WrappedScreen(txns: List<Transaction>, modifier: Modifier = Modifier) {
             }
         }
         if (stats == null) {
-            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                Text("Not enough payments in this month for a recap.", textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("📊", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.displayMedium)
+                Spacer(Modifier.height(8.dp))
+                Text("No recap for this month", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Track a few payments here and your monthly summary will appear.",
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             return@Column
         }
@@ -148,7 +160,7 @@ fun WrappedScreen(txns: List<Transaction>, modifier: Modifier = Modifier) {
             Column(Modifier.padding(vertical = 4.dp)) {
                 facts.forEachIndexed { i, f ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(f.emoji, style = MaterialTheme.typography.titleLarge)
+                        Text(f.emoji, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
                             Text(f.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

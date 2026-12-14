@@ -32,6 +32,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,7 +87,7 @@ fun SplitsScreen(
         if (owed.isEmpty() && settled.isEmpty()) {
             item(key = "empty") {
                 Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("🤝", style = MaterialTheme.typography.displayMedium)
+                    Text("🤝", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.displayMedium)
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "No splits yet. Open any payment and tap \"Split this payment\".",
@@ -101,7 +104,7 @@ fun SplitsScreen(
             item(key = "settledTitle") {
                 Text(
                     "Recently paid back",
-                    Modifier.padding(start = 8.dp, top = 20.dp, bottom = 8.dp),
+                    Modifier.padding(start = 8.dp, top = 20.dp, bottom = 8.dp).semantics { heading() },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )

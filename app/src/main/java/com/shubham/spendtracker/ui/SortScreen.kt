@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,7 +130,7 @@ fun SortScreen(txns: List<Transaction>, onSort: (Transaction, String, String?) -
         if (groups.isEmpty()) {
             item(key = "done") {
                 Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("🎉", style = MaterialTheme.typography.displayMedium)
+                    Text("🎉", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.displayMedium)
                     Spacer(Modifier.height(8.dp))
                     Text("All sorted", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(

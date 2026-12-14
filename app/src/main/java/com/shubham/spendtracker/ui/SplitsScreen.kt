@@ -125,7 +125,9 @@ fun SplitsScreen(
             }
         }
     }
-    if (editingUpi) UpiIdDialog(upiId, onDismiss = { editingUpi = false }, onSave = { onSetUpiId(it); editingUpi = false })
+    if (!LocalAppLocked.current && editingUpi) {
+        UpiIdDialog(upiId, onDismiss = { editingUpi = false }, onSave = { onSetUpiId(it); editingUpi = false })
+    }
 }
 
 @Composable

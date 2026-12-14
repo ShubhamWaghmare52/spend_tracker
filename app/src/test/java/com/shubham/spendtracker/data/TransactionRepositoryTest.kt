@@ -304,4 +304,42 @@ class TransactionRepositoryTest {
         // Later payments to the ID show the name too.
         assertEquals("Demo Tea Stall", repo.ingest(parsed(100, merchant = "gpay-12190447978@ok", ts = 99_000_000L, sourceApp = bob))!!.merchant)
     }
+
+    @Test fun googlePayHistoryCategorizesOtherPaymentsByRevealedName() = runBlocking {
+        val bob = "JD-BOBSMS-S"
+        repo.ingest(parsed(45000, merchant = "q555555@ybl", ts = 10_000_000L, sourceApp = bob))
+        val entries = listOf(
+            GooglePayTakeout.Entry(10_000_000L, 45000, TxnType.DEBIT, "Apollo Pharmacy", null, null),
+        )
+        val r = repo.importGooglePayNames(entries)
+        assertEquals(1, r.named)
+        assertEquals(1, r.categorized)
+        val updated = repo.allOnce().single()
+        assertEquals("Apollo Pharmacy", updated.merchant)
+        assertEquals("Health", updated.category)
+    }
+
+    @Test fun renamingPayeeUpdatesPastFutureAndBackupRestore() = runBlocking {
+        val rawSms = "Rs.120.00 debited from A/C XXXXXX1319 and credited to q777888@ybl on 03-11-26. Ref 650000000888."
+        val sms = repo.ingest(
+            ParsedTxn(12000, TxnType.DEBIT, "q777888@ybl", "1319", "650000000888", 10_000_000L, TxnSource.SMS, "JD-BOBSMS-S", rawSms),
+        )!!
+        repo.renamePayee(sms, "Corner Chai")
+        assertEquals("Corner Chai", repo.allOnce().single().merchant)
+        // Fix a typo after it was already renamed from the VPA.
+        repo.renamePayee(repo.allOnce().single(), "Corner Tea")
+        assertEquals("Corner Tea", repo.allOnce().single().merchant)
+        // Backup and restore into a fresh repository keeps the VPA->name mapping for future SMS.
+        val csv = repo.backupCsv().first
+        val freshDb = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            val freshRepo = TransactionRepository(freshDb.transactions())
+            assertEquals(1, freshRepo.importBackup(CsvBackup.read(csv)))
+            val later = freshRepo.ingest(parsed(15000, merchant = "q777888@ybl", ts = 20_000_000L, sourceApp = "JD-BOBSMS-S"))!!
+            assertEquals("Corner Tea", later.merchant)
+        } finally {
+            freshDb.close()
+        }
+    }
 }

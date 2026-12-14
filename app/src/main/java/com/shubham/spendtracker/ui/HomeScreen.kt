@@ -284,7 +284,7 @@ fun HomeScreen(
                     coming, repeating, insights.recurring.sumOf { it.typicalPaise }, showBalances,
                     onTapNotice = { dismissingUpcoming = it.notice },
                     onOpenRepeating = { r ->
-                        listQuery = PaymentQuery(payeeName(r.merchant) ?: r.merchant, 0, Long.MAX_VALUE, merchant = r.merchant)
+                        listQuery = PaymentQuery(payeeName(r.merchant) ?: r.merchant, 0, Long.MAX_VALUE, merchant = r.merchant, merchantKey = Categorizer.merchantKey(r.merchant))
                     },
                 )
             }
@@ -414,22 +414,26 @@ fun HomeScreen(
         }
 
         // Top merchants
-        val byMerchant = spent.filter { it.merchant != null }.groupBy { it.merchant!! }
-            .entries.sortedByDescending { e -> e.value.sumOf { it.amountPaise } }.take(5)
+        val byMerchant = spent.filter { it.merchant != null }
+            .groupBy { Categorizer.merchantKey(it.merchant) ?: it.merchant!! }
+            .values.sortedByDescending { list -> list.sumOf { it.amountPaise } }.take(5)
         if (byMerchant.isNotEmpty()) {
             Entrance(5, playIntro) {
             SectionCard("Top places") {
-                byMerchant.forEach { (merchant, list) ->
+                byMerchant.forEach { list ->
+                    val latest = list.maxBy { it.timestamp }
+                    val merchant = latest.merchant!!
                     val amt = list.sumOf { it.amountPaise }
+                    val title = payeeName(merchant) ?: merchant
                     BreakdownRow(
-                        category = list.first().category,
+                        category = latest.category,
                         merchant = merchant,
-                        title = payeeName(merchant) ?: merchant,
-                        subtitle = "${list.size} ${if (list.size == 1) "payment" else "payments"} · ${list.first().category}",
+                        title = title,
+                        subtitle = "${list.size} ${if (list.size == 1) "payment" else "payments"} · ${latest.category}",
                         amount = amt,
                         share = amt.toFloat() / spentTotal.coerceAtLeast(1),
                         fill = growth::value,
-                        onClick = { listQuery = PaymentQuery(payeeName(merchant) ?: merchant, periodStart, Long.MAX_VALUE, merchant = merchant) },
+                        onClick = { listQuery = PaymentQuery(title, periodStart, Long.MAX_VALUE, merchant = merchant, merchantKey = Categorizer.merchantKey(merchant)) },
                     )
                 }
             }

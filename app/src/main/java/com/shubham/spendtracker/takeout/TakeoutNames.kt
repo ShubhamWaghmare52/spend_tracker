@@ -51,9 +51,15 @@ object TakeoutNames {
         return Plan(matched = pairs.size, names = names, entries = entries.size)
     }
 
-    /** The payment's stored UPI ID, lowercase, when it's still named by one (whole or cut short). */
+    /** Whether [s] is a statement UPI handle cut short before the `@` (e.g. `rushikeshkumbhar.r1`). */
+    internal fun isTruncatedHandle(s: String): Boolean =
+        ' ' !in s && s.length >= 10 && ('.' in s || '_' in s || s.count(Char::isDigit) >= 3 || s.startsWith("gpay-", ignoreCase = true))
+
+    /**
+     * The payment's stored UPI ID, lowercase, when it's still named by one (whole or cut short before/after `@`).
+     */
     fun upiIdOf(t: Transaction): String? =
-        t.merchant?.trim()?.takeIf { '@' in it && ' ' !in it }?.lowercase()
+        t.merchant?.trim()?.takeIf { s -> ' ' !in s && ('@' in s || isTruncatedHandle(s)) }?.lowercase()
 
     private fun usableName(raw: String?, id: String): String? {
         val name = raw?.replace(Regex("""\s+"""), " ")?.trim()?.takeIf { it.length >= 2 } ?: return null

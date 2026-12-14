@@ -46,9 +46,26 @@ object RecurringDetector {
     }
 
     // Banks name the same payee differently over time ("AIRTEL PAYMENTS BANK LIMI", then "Airtel"). A UPI ID
-    // has none: its first word is the payment provider ("pinelabs.105…@pineaxis", "q67…@ybl"), shared by many shops.
-    private fun alias(merchant: String) =
-        if ('@' in merchant) null else merchant.lowercase().split(Regex("[^a-z]+")).firstOrNull { it.length >= 3 }
+    // (including one cut off before the "@") has none: its first word is the payment provider, shared by many shops.
+    private val qrHandle = Regex(
+        """^(?:q\d{4,}|gpay-|paytmqr|paytm\.[a-z0-9]{4,}|vyapar\.|bharatpe\.|getepay\.|mswipe\.|mab\.|ezetap\.|pinelabs\.)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val genericFirstWords = setOf(
+        "shri", "shree", "sri", "new", "sai", "maa", "jai", "star", "royal", "super", "indian", "the", "mahalaxmi", "ganesh",
+    )
+
+    private fun alias(merchant: String): String? {
+        val m = merchant.trim()
+        if ('@' in m || (' ' !in m && qrHandle.containsMatchIn(m))) return null
+        val words = m.lowercase().split(Regex("[^a-z]+")).filter { it.length >= 3 }
+        val first = words.firstOrNull() ?: return null
+        if (first in genericFirstWords) {
+            val second = words.getOrNull(1) ?: return null
+            return "$first $second"
+        }
+        return first
+    }
 
     private fun similar(a: Long, b: Long) = maxOf(a, b) <= minOf(a, b) * MAX_SPREAD
 
@@ -58,12 +75,13 @@ object RecurringDetector {
     /** Moves the series forward if a later payment of a similar amount went out under another name. */
     private fun catchUp(r: RecurringPayment, debits: List<Transaction>, zone: ZoneId): RecurringPayment {
         val a = alias(r.merchant) ?: return r
-        val later = debits
+        val laterDays = debits
             .filter { alias(it.merchant!!) == a && similar(it.amountPaise, r.typicalPaise) }
             .map { Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate() }
             .filter { it.isAfter(r.lastPaid.plusDays(MONTHLY.first.toLong() - 5)) }
-            .maxOrNull() ?: return r
-        return r.copy(lastPaid = later, nextDue = later.plusMonths(1), count = r.count + 1)
+            .distinct()
+        val later = laterDays.maxOrNull() ?: return r
+        return r.copy(lastPaid = later, nextDue = later.plusMonths(1), count = r.count + laterDays.size)
     }
 
     private fun analyse(group: List<Transaction>, zone: ZoneId): RecurringPayment? {

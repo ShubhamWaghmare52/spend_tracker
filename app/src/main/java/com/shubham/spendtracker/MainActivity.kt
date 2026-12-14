@@ -524,7 +524,13 @@ class MainActivity : FragmentActivity() {
                                 lastStatementImport = statementState?.lastImportAt ?: 0L,
                                 onImportStatement = launchStatementPicker,
                                 onImportGooglePay = {
-                                    takeoutLauncher.launch(arrayOf("application/zip", "application/x-zip", "application/x-zip-compressed", "application/octet-stream", "text/html", "application/json"))
+                                    takeoutLauncher.launch(
+                                        arrayOf(
+                                            "application/zip", "application/x-zip", "application/x-zip-compressed",
+                                            "application/octet-stream", "text/html", "application/json",
+                                            "text/csv", "text/comma-separated-values", "text/plain",
+                                        ),
+                                    )
                                 },
                                 modifier = m,
                             )

@@ -15,14 +15,11 @@ import java.util.zip.ZipInputStream
 
 /**
  * Reads Google Pay's payment history from a Google Takeout export: the .zip as Google sends it, or the
- * My Activity file inside it. Takeout writes it as HTML (the default) or JSON, one entry per action:
+ * My Activity HTML/JSON or Transactions CSV file inside it. Supports English, Hindi and Marathi Takeout
+ * exports, including Devanagari digits and localized dates.
  *
- *     Paid ₹250.00 to Croma Kolhapur using Bank Account XXXXXX1234
- *     12 Nov 2025, 19:45:12 IST                     (JSON: "time": "2025-11-12T14:15:12.345Z")
- *     Details: Completed
- *
- * Only payments in or out with an amount are read; failed, cancelled and pending ones are left out. Exports
- * from 2026 carry no UPI reference, but one is picked up when an entry has it.
+ * Only completed payments in or out with an amount are read; failed, cancelled and pending ones are left out.
+ * Exports from 2026 carry no UPI reference, but one is picked up when an entry has it.
  */
 object GooglePayTakeout {
     /** One Google Pay payment. [name] is who Google Pay says it was paid to or received from, if it says. */
@@ -54,9 +51,14 @@ object GooglePayTakeout {
         val stream = BufferedInputStream(input)
         stream.mark(4)
         val header = ByteArray(4)
-        val n = stream.read(header)
+        var read = 0
+        while (read < header.size) {
+            val k = stream.read(header, read, header.size - read)
+            if (k < 0) break
+            read += k
+        }
         stream.reset()
-        val isZip = n >= 4 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
+        val isZip = read >= 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
         val entries = if (isZip) {
             readZip(stream)
         } else {
@@ -82,12 +84,15 @@ object GooglePayTakeout {
         return found
     }
 
-    /** "Takeout/Google Pay/My Activity/My Activity.html", or Google Pay's page of a whole My Activity export. */
+    /** "Takeout/Google Pay/My Activity/My Activity.html", Transactions CSV, or Google Pay's page of a whole My Activity export. */
     private fun isActivityFile(path: String): Boolean {
         val name = path.substringAfterLast('/')
-        if (!(name.endsWith(".html") || name.endsWith(".htm") || name.endsWith(".json"))) return false
         val compact = path.replace(" ", "")
-        return "myactivity" in compact && ("googlepay" in compact || "gpay" in compact)
+        val gpay = "googlepay" in compact || "gpay" in compact || "गूगलपे" in compact || "गुगलपे" in compact
+        if (!gpay) return false
+        if (name.endsWith(".csv")) return "transaction" in compact || "history" in compact || "payment" in compact
+        if (!(name.endsWith(".html") || name.endsWith(".htm") || name.endsWith(".json"))) return false
+        return "myactivity" in compact || "activity" in compact
     }
 
     private fun InputStream.readBounded(): ByteArray? {
@@ -104,11 +109,14 @@ object GooglePayTakeout {
         return out.toByteArray()
     }
 
-    /** Null when [text] isn't a My Activity page or JSON file at all. */
+    /** Null when [text] isn't a recognised Google Pay Takeout HTML, JSON or CSV file. */
     fun parse(text: String, fileName: String? = null): List<Entry>? {
         val body = text.trimStart('﻿', ' ', '\n', '\r', '\t')
-        val json = fileName?.lowercase()?.endsWith(".json") == true || body.startsWith("[") || body.startsWith("{")
-        return if (json) parseJson(body) else parseHtml(body)
+        val lowerName = fileName?.lowercase()
+        val json = lowerName?.endsWith(".json") == true || body.startsWith("[") || body.startsWith("{")
+        if (json) return parseJson(body)
+        if (lowerName?.endsWith(".csv") == true || looksLikeCsv(body)) return parseCsv(body)
+        return parseHtml(body)
     }
 
     // ---- HTML -------------------------------------------------------------------------------------------
@@ -170,7 +178,90 @@ object GooglePayTakeout {
     private fun names(a: JSONArray?): List<String> =
         if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("name")?.let(::clean) }.filter { it.isNotEmpty() }
 
-    private fun isGooglePay(product: String) = product.lowercase().replace(" ", "").let { "googlepay" in it || "gpay" in it }
+    private fun isGooglePay(product: String) =
+        product.lowercase().replace(" ", "").let {
+            "googlepay" in it || "gpay" in it || "गूगलपे" in it || "गुगलपे" in it
+        }
+
+    // ---- CSV --------------------------------------------------------------------------------------------
+
+    private fun looksLikeCsv(body: String): Boolean {
+        if (outerCell.containsMatchIn(body) || body.startsWith("<")) return false
+        val firstLine = body.lineSequence().firstOrNull { it.isNotBlank() } ?: return false
+        return ',' in firstLine && (firstLine.contains("amount", ignoreCase = true) || firstLine.contains("time", ignoreCase = true))
+    }
+
+    private fun parseCsv(text: String): List<Entry>? {
+        val rows = parseCsvRows(text).filter { r -> r.any { it.isNotBlank() } }
+        if (rows.size < 2) return null
+        val headers = rows.first().map { clean(it).lowercase() }
+        fun col(vararg names: String): Int? = headers.indexOfFirst { h -> names.any { h == it || it in h } }.takeIf { it >= 0 }
+
+        val timeCol = col("time", "date") ?: return null
+        val amountCol = col("amount") ?: return null
+        val typeCol = col("transaction type", "type", "direction")
+        val statusCol = col("status", "state")
+        val partyCol = col("counterparty", "recipient", "merchant", "payee", "to", "description", "title", "details")
+        val methodCol = col("payment method", "account", "method")
+        val refCol = col("upi", "reference", "transaction id", "txn id", "ref")
+
+        return rows.drop(1).mapNotNull { row ->
+            val timeRaw = row.getOrNull(timeCol)?.let(::clean) ?: return@mapNotNull null
+            val ts = runCatching { Instant.parse(normalizeDigits(timeRaw)).toEpochMilli() }.getOrNull()
+                ?: parseTime(timeRaw) ?: return@mapNotNull null
+            val status = statusCol?.let { row.getOrNull(it) }.orEmpty()
+            if (status.isNotBlank() && notDone.containsMatchIn(status)) return@mapNotNull null
+
+            val amountRaw = normalizeDigits(row.getOrNull(amountCol).orEmpty())
+            val numStr = Regex("""-?\d[\d,]*(?:\.\d{1,2})?""").find(amountRaw)?.value?.replace(",", "") ?: return@mapNotNull null
+            val amountVal = numStr.toBigDecimalOrNull() ?: return@mapNotNull null
+            val signedPaise = amountVal.movePointRight(2).toLong()
+            if (signedPaise == 0L) return@mapNotNull null
+
+            val typeWord = typeCol?.let { row.getOrNull(it) }.orEmpty()
+            val partyRaw = partyCol?.let { row.getOrNull(it) }?.let(::clean)?.takeIf { it.isNotEmpty() }
+            val type = when {
+                receivedWord.containsMatchIn(typeWord) || signedPaise > 0 && typeCol == null && partyRaw?.contains("from", ignoreCase = true) == true -> TxnType.CREDIT
+                sentWord.containsMatchIn(typeWord) || signedPaise < 0 -> TxnType.DEBIT
+                else -> if (partyRaw != null && action.containsMatchIn(partyRaw) && receivedWord.containsMatchIn(partyRaw)) TxnType.CREDIT else TxnType.DEBIT
+            }
+            val name = partyRaw?.let { raw ->
+                // Description column may hold a full phrase ("Paid ₹250 to Swiggy") or just the payee ("Swiggy").
+                entry(listOf(raw), emptyList(), ts)?.name ?: raw
+            }
+            val method = methodCol?.let { row.getOrNull(it) }
+            val last4 = method?.let { Regex("""(\d{4})\D*$""").find(normalizeDigits(it))?.groupValues?.get(1) }
+            val ref = refCol?.let { row.getOrNull(it) }?.let(::normalizeDigits)?.let { Regex("""\b(\d{12})\b""").find(it)?.groupValues?.get(1) }
+            Entry(ts, kotlin.math.abs(signedPaise), type, name, last4, ref)
+        }
+    }
+
+    private fun parseCsvRows(text: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        var row = mutableListOf<String>()
+        val field = StringBuilder()
+        var quoted = false
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            when {
+                quoted && c == '"' && i + 1 < text.length && text[i + 1] == '"' -> { field.append('"'); i++ }
+                quoted && c == '"' -> quoted = false
+                quoted -> field.append(c)
+                c == '"' -> quoted = true
+                c == ',' -> { row.add(field.toString()); field.clear() }
+                c == '\n' || c == '\r' -> {
+                    if (c == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++
+                    row.add(field.toString()); field.clear()
+                    rows.add(row); row = mutableListOf()
+                }
+                else -> field.append(c)
+            }
+            i++
+        }
+        if (field.isNotEmpty() || row.isNotEmpty()) { row.add(field.toString()); rows.add(row) }
+        return rows
+    }
 
     // ---- one entry --------------------------------------------------------------------------------------
 
@@ -179,71 +270,180 @@ object GooglePayTakeout {
         """\b(paid|sent|received)\s+(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)(.*)$""",
         RegexOption.IGNORE_CASE,
     )
+    // Hindi / Marathi: "Swiggy को ₹250.00 का भुगतान किया", "Raj से ₹500.00 मिले", "Swiggy ला ₹250.00 दिले", "Raj कडून ₹500.00 मिळाले"
+    private val indicAction = Regex(
+        """^(?:.*?खो|.*?उपयोग करके|.*?वापरून)?\s*(.+?)\s+(को|से|ला|कडून)\s+(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)(.*)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val indicBareAction = Regex(
+        """(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)\s+(?:का भुगतान किया|भुगतान किया|भेजे|प्राप्त हुए|मिले|दिले|पाठवले|मिळाले|प्राप्त झाले)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val indicUsing = Regex("""^(?:बैंक\s+खाते|बँक\s+खाते|bank\s+account)\s+\S+\s+(?:का\s+उपयोग\s+करके|वापरून)\s+(.+)$""", RegexOption.IGNORE_CASE)
     private val using = Regex("""\s+using\s+(.+?)\s*$""", RegexOption.IGNORE_CASE)
     private val party = Regex("""^\s*(?:to|from|for)\s+(.+?)\s*$""", RegexOption.IGNORE_CASE)
     private val upiRef = Regex("""\bUPI\b[^\d\n]{0,30}?(\d{12})\b""", RegexOption.IGNORE_CASE)
-    private val notDone = Regex("""\b(failed|failure|cancel+ed|declined|pending|expired|reversed|refunded|in progress)\b""", RegexOption.IGNORE_CASE)
+    private val notDone = Regex(
+        """\b(failed|failure|cancel+ed|declined|pending|expired|reversed|refunded|in progress)\b|विफल|असफल|अयशस्वी|रद्द|प्रलंबित|लंबित|कालबाह्य|परतावा""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val receivedWord = Regex("""\b(received|credit(?:ed)?|in)\b|प्राप्त|मिले|मिळाले""", RegexOption.IGNORE_CASE)
+    private val sentWord = Regex("""\b(paid|sent|debit(?:ed)?|out)\b""", RegexOption.IGNORE_CASE)
 
     private fun entry(lines: List<String>, caption: List<String>, timestamp: Long): Entry? {
-        val m = lines.firstNotNullOfOrNull { action.find(it) } ?: return null
-        val status = caption.dropWhile { !it.lowercase().startsWith("details") }.joinToString(" ")
+        val status = caption.dropWhile {
+            val l = it.lowercase()
+            !l.startsWith("details") && !l.startsWith("विवरण") && !l.startsWith("तपशील")
+        }.joinToString(" ")
         if (notDone.containsMatchIn(status)) return null
-        val amountPaise = m.groupValues[2].replace(",", "").toBigDecimalOrNull()?.movePointRight(2)?.toLong() ?: return null
-        if (amountPaise <= 0) return null
-        var rest = m.groupValues[3]
-        var method: String? = null
-        using.find(rest)?.let { method = it.groupValues[1]; rest = rest.substring(0, it.range.first) }
-        val name = party.find(rest)?.groupValues?.get(1)?.let(::clean)?.takeIf { it.isNotEmpty() }
-        val last4 = method?.takeIf { it.contains("account", ignoreCase = true) || it.contains("bank", ignoreCase = true) }
-            ?.let { Regex("""(\d{4})\D*$""").find(it)?.groupValues?.get(1) }
-        return Entry(
-            timestamp = timestamp,
-            amountPaise = amountPaise,
-            type = if (m.groupValues[1].equals("received", ignoreCase = true)) TxnType.CREDIT else TxnType.DEBIT,
-            name = name,
-            accountLast4 = last4,
-            upiRef = upiRef.find((lines + caption).joinToString("\n"))?.groupValues?.get(1),
-        )
+
+        val normLines = lines.map(::normalizeDigits)
+        val joined = (normLines + caption.map(::normalizeDigits)).joinToString("\n")
+        val ref = upiRef.find(joined)?.groupValues?.get(1)
+
+        normLines.firstNotNullOfOrNull { action.find(it) }?.let { m ->
+            val amountPaise = m.groupValues[2].replace(",", "").toBigDecimalOrNull()?.movePointRight(2)?.toLong() ?: return null
+            if (amountPaise <= 0) return null
+            var rest = m.groupValues[3]
+            var method: String? = null
+            using.find(rest)?.let { method = it.groupValues[1]; rest = rest.substring(0, it.range.first) }
+            val name = party.find(rest)?.groupValues?.get(1)?.let(::clean)?.takeIf { it.isNotEmpty() }
+            val last4 = method?.takeIf { it.contains("account", ignoreCase = true) || it.contains("bank", ignoreCase = true) }
+                ?.let { Regex("""(\d{4})\D*$""").find(it)?.groupValues?.get(1) }
+            return Entry(
+                timestamp = timestamp,
+                amountPaise = amountPaise,
+                type = if (m.groupValues[1].equals("received", ignoreCase = true)) TxnType.CREDIT else TxnType.DEBIT,
+                name = name,
+                accountLast4 = last4,
+                upiRef = ref,
+            )
+        }
+
+        // Localized Hindi / Marathi action phrasing.
+        for (line in normLines) {
+            val cleanedLine = indicUsing.find(line)?.let { it.groupValues[1] } ?: line
+            val m = indicAction.find(cleanedLine)
+            if (m != null) {
+                val amountPaise = m.groupValues[3].replace(",", "").toBigDecimalOrNull()?.movePointRight(2)?.toLong() ?: continue
+                if (amountPaise <= 0) continue
+                val post = m.groupValues[2]
+                val isCredit = post == "से" || post == "कडून" || receivedWord.containsMatchIn(m.groupValues[4])
+                val rawName = clean(m.groupValues[1]).takeIf { it.isNotEmpty() }
+                val last4 = Regex("""(\d{4})""").find(line)?.groupValues?.get(1)?.takeIf { "खाते" in line || "account" in line.lowercase() }
+                return Entry(timestamp, amountPaise, if (isCredit) TxnType.CREDIT else TxnType.DEBIT, rawName, last4, ref)
+            }
+            val bare = indicBareAction.find(cleanedLine) ?: continue
+            val amountPaise = bare.groupValues[1].replace(",", "").toBigDecimalOrNull()?.movePointRight(2)?.toLong() ?: continue
+            if (amountPaise <= 0) continue
+            val isCredit = receivedWord.containsMatchIn(bare.value)
+            val last4 = Regex("""(\d{4})""").find(line)?.groupValues?.get(1)?.takeIf { "खाते" in line || "account" in line.lowercase() }
+            return Entry(timestamp, amountPaise, if (isCredit) TxnType.CREDIT else TxnType.DEBIT, null, last4, ref)
+        }
+        return null
     }
 
     private fun clean(s: String) = s.replace(Regex("""[\s     ]+"""), " ").trim()
 
+    private fun normalizeDigits(s: String): String {
+        if (s.none { it in '\u0966'..'\u096F' }) return s
+        val sb = StringBuilder(s.length)
+        for (c in s) {
+            sb.append(if (c in '\u0966'..'\u096F') ('0' + (c - '\u0966')) else c)
+        }
+        return sb.toString()
+    }
+
     // ---- times ------------------------------------------------------------------------------------------
 
     private val months = mapOf(
+        // English
         "jan" to 1, "feb" to 2, "mar" to 3, "apr" to 4, "may" to 5, "jun" to 6,
         "jul" to 7, "aug" to 8, "sep" to 9, "oct" to 10, "nov" to 11, "dec" to 12,
+        // Hindi (Devanagari full + Takeout short prefixes)
+        "जनवरी" to 1, "जन" to 1,
+        "फ़रवरी" to 2, "फरवरी" to 2, "फ़र" to 2, "फर" to 2,
+        "मार्च" to 3, "मार" to 3,
+        "अप्रैल" to 4, "अप्रै" to 4,
+        "मई" to 5,
+        "जून" to 6,
+        "जुलाई" to 7, "जुल" to 7,
+        "अगस्त" to 8, "अग" to 8,
+        "सितंबर" to 9, "सितम्बर" to 9, "सित" to 9, "सितं" to 9,
+        "अक्तूबर" to 10, "अक्टूबर" to 10, "अक्टू" to 10, "अक्तू" to 10,
+        "नवंबर" to 11, "नवम्बर" to 11, "नव" to 11, "नवं" to 11,
+        "दिसंबर" to 12, "दिसम्बर" to 12, "दिस" to 12, "दिसं" to 12,
+        // Marathi (Devanagari full + Takeout short prefixes)
+        "जानेवारी" to 1, "जाने" to 1,
+        "फेब्रुवारी" to 2, "फेब्रु" to 2,
+        "एप्रिल" to 4, "एप्रि" to 4,
+        "मे" to 5,
+        "जुलै" to 7,
+        "ऑगस्ट" to 8, "ऑग" to 8,
+        "सप्टेंबर" to 9, "सप्टें" to 9,
+        "ऑक्टोबर" to 10, "ऑक्टो" to 10,
+        "नोव्हेंबर" to 11, "नोव्हें" to 11,
+        "डिसेंबर" to 12, "डिसें" to 12,
     )
-    // "12 Nov 2025, 19:45:12 IST", "4 Sept 2025, 14:30:45 GMT+05:30", "3 Aug 2026, 18:45:00 +05:30"
-    private val dayFirst = Regex("""^(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4}),?\s+(.+)$""")
+    // "12 Nov 2025, 19:45:12 IST", "12 नवंबर 2025, अपराह्न 7:45:12 IST", "१२ नोव्हेंबर २०२५, संध्याकाळी ७:४५:१२ भा.मा.वे."
+    private val dayFirst = Regex("""^(\d{1,2})\s+([^\s\d.,/:-]+)[.\u0970]?,?\s+(\d{4})(?:,?\s*(?:को|रोजी|ला))?,?\s+(.+)$""")
     // "Nov 12, 2025, 7:45:12 PM IST"
-    private val monthFirst = Regex("""^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4}),?\s+(.+)$""")
-    private val clock = Regex("""^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp]\.?[Mm]\.?)?\s*(.*)$""")
+    private val monthFirst = Regex("""^([^\s\d.,/:-]+)[.\u0970]?\s+(\d{1,2}),?\s+(\d{4}),?\s+(.+)$""")
+    // "2025-11-12 19:45:12 IST", "2025-11-12T19:45:12+05:30"
+    private val isoLike = Regex("""^(\d{4})-(\d{1,2})-(\d{1,2})[T\s](\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?)\s*(.*)$""")
+    // "12/11/2025, 19:45:12 IST" (day-first, Indian Takeout CSV/HTML)
+    private val slashDate = Regex("""^(\d{1,2})/(\d{1,2})/(\d{4}),?\s+(.+)$""")
+    private val clock = Regex(
+        """^(?:(पूर्वाह्न|अपराह्न|सकाळी|दुपारी|संध्याकाळी|रात्री)\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(पूर्वाह्न|अपराह्न|सकाळी|दुपारी|संध्याकाळी|रात्री|[AaPp]\.?[Mm]\.?)?\s*(.*)$""",
+    )
 
     /** A My Activity time line as epoch millis, or null when [line] isn't one. Times with no zone are IST. */
     fun parseTime(line: String): Long? {
-        val s = clean(line)
+        val s = normalizeDigits(clean(line))
+        isoLike.find(s)?.let { m ->
+            val y = m.groupValues[1].toInt()
+            val mo = m.groupValues[2].toInt()
+            val d = m.groupValues[3].toInt()
+            return buildEpoch(d, mo, y, "${m.groupValues[4]} ${m.groupValues[5]}")
+        }
+        slashDate.find(s)?.let { m ->
+            val d = m.groupValues[1].toInt()
+            val mo = m.groupValues[2].toInt()
+            val y = m.groupValues[3].toInt()
+            return buildEpoch(d, mo, y, m.groupValues[4])
+        }
         val parts = dayFirst.find(s)?.groupValues?.drop(1)
             ?: monthFirst.find(s)?.groupValues?.drop(1)?.let { (mon, d, y, r) -> listOf(d, mon, y, r) }
             ?: return null
         val (day, monthName, year, rest) = parts
-        val month = months[monthName.lowercase().take(3)] ?: return null
+        val month = resolveMonth(monthName) ?: return null
+        return buildEpoch(day.toInt(), month, year.toInt(), rest)
+    }
+
+    private fun resolveMonth(raw: String): Int? {
+        val cleanName = raw.trimEnd('.', '॰').lowercase()
+        return months[cleanName] ?: months[cleanName.take(3)]
+    }
+
+    private fun buildEpoch(day: Int, month: Int, year: Int, rest: String): Long? {
         val c = clock.find(rest.trim()) ?: return null
-        var hour = c.groupValues[1].toInt()
-        val minute = c.groupValues[2].toInt()
-        val second = c.groupValues[3].toIntOrNull() ?: 0
-        val ampm = c.groupValues[4].lowercase().replace(".", "")
-        if (ampm == "pm" && hour < 12) hour += 12
-        if (ampm == "am" && hour == 12) hour = 0
-        val zone = zoneOf(c.groupValues[5]) ?: return null
+        var hour = c.groupValues[2].toInt()
+        val minute = c.groupValues[3].toInt()
+        val second = c.groupValues[4].toIntOrNull() ?: 0
+        val marker = (c.groupValues[1].ifEmpty { c.groupValues[5] }).lowercase().replace(".", "")
+        val isPm = marker == "pm" || marker == "अपराह्न" || marker == "दुपारी" || marker == "संध्याकाळी" || marker == "रात्री"
+        val isAm = marker == "am" || marker == "पूर्वाह्न" || marker == "सकाळी"
+        if (isPm && hour < 12) hour += 12
+        if (isAm && hour == 12) hour = 0
+        val zone = zoneOf(c.groupValues[6]) ?: return null
         return runCatching {
-            LocalDate.of(year.toInt(), month, day.toInt()).atTime(LocalTime.of(hour, minute, second)).atZone(zone).toInstant().toEpochMilli()
+            LocalDate.of(year, month, day).atTime(LocalTime.of(hour, minute, second)).atZone(zone).toInstant().toEpochMilli()
         }.getOrNull()
     }
 
     private fun zoneOf(text: String): ZoneId? {
         val z = text.trim().uppercase()
-        if (z.isEmpty() || z == "IST") return IST
+        if (z.isEmpty() || z == "IST" || z == "भा.मा.वे." || z == "भामावे") return IST
         if (z == "UTC" || z == "GMT" || z == "Z") return ZoneOffset.UTC
         val m = Regex("""^(?:GMT|UTC)?\s*([+-])(\d{1,2}):?(\d{2})?$""").find(z) ?: return null
         val sign = if (m.groupValues[1] == "-") -1 else 1

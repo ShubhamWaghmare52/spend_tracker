@@ -185,4 +185,47 @@ class GooglePayTakeoutTest {
             plan.names,
         )
     }
+
+    private fun fixture(name: String): ByteArray =
+        javaClass.classLoader!!.getResourceAsStream("takeout/$name")!!.use { it.readBytes() }
+
+    @Test fun parsesHindiFixtureAndDevanagariTimes() {
+        val entries = GooglePayTakeout.read(fixture("my_activity_hi.html"), "My Activity.html")
+        assertEquals(2, entries.size)
+        val (tea, raj) = entries
+        assertEquals(GooglePayTakeout.Entry(at(2025, 11, 12, 19, 45, 12), 4550, TxnType.DEBIT, "Shree Tea Stall", "1234", "512345678901"), tea)
+        assertEquals(GooglePayTakeout.Entry(at(2025, 11, 13, 9, 5), 50000, TxnType.CREDIT, "Raj Sharma", null, null), raj)
+    }
+
+    @Test fun parsesMarathiFixtureWithDevanagariDigits() {
+        val entries = GooglePayTakeout.read(fixture("my_activity_mr.html"), "My Activity.html")
+        assertEquals(2, entries.size)
+        val (bakery, meera) = entries
+        assertEquals(GooglePayTakeout.Entry(at(2025, 11, 12, 19, 45, 12), 12000, TxnType.DEBIT, "Pune Bakery", "4321", null), bakery)
+        assertEquals(GooglePayTakeout.Entry(at(2025, 11, 13, 8, 15), 35000, TxnType.CREDIT, "Meera K", null, null), meera)
+    }
+
+    @Test fun parsesObjectWrappedJsonFixture() {
+        val entries = GooglePayTakeout.read(fixture("my_activity.json"), "MyActivity.json")
+        assertEquals(2, entries.size)
+        assertEquals("Metro Cafe", entries[0].name)
+        assertEquals("612345678901", entries[0].upiRef)
+        assertEquals("Ankit", entries[1].name)
+        assertEquals(TxnType.CREDIT, entries[1].type)
+    }
+
+    @Test fun parsesTransactionsCsvFixtureAndInsideZip() {
+        val csvBytes = fixture("transactions.csv")
+        val csvEntries = GooglePayTakeout.read(csvBytes, "Transactions.csv")
+        assertEquals(2, csvEntries.size)
+        assertEquals(GooglePayTakeout.Entry(at(2025, 11, 12, 19, 45, 12), 25000, TxnType.DEBIT, "Corner Bookshop", "4321", "512345678902"), csvEntries[0])
+        assertEquals(GooglePayTakeout.Entry(at(2025, 11, 13, 9, 5), 75000, TxnType.CREDIT, "Siddharth", "1234", "512345678903"), csvEntries[1])
+
+        val zip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                z.putNextEntry(ZipEntry("Takeout/Google Pay/Transactions/Transactions.csv")); z.write(csvBytes); z.closeEntry()
+            }
+        }.toByteArray()
+        assertEquals(2, GooglePayTakeout.read(zip, "takeout.zip").size)
+    }
 }

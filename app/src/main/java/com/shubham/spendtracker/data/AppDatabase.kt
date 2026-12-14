@@ -93,8 +93,14 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE type = 'DEBIT' AND merchant IS NOT NULL")
     suspend fun debitsWithMerchant(): List<Transaction>
 
+    @Query("SELECT * FROM transactions WHERE merchant IS NOT NULL")
+    suspend fun withMerchant(): List<Transaction>
+
     @Query("UPDATE transactions SET category = :category WHERE id IN (:ids)")
     suspend fun setCategoryForIds(ids: List<Long>, category: String)
+
+    @Query("UPDATE transactions SET merchant = :name WHERE id IN (:ids)")
+    suspend fun setMerchantForIds(ids: List<Long>, name: String)
 
     /** Each source and account number seen, to tell how many accounts the user has at each bank. */
     @Query("SELECT DISTINCT sourceApp, accountLast4 FROM transactions WHERE accountLast4 IS NOT NULL")

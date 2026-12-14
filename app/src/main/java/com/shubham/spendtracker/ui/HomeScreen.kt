@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.shubham.spendtracker.data.DailyLimit
 import com.shubham.spendtracker.insights.AccountBalance
 import com.shubham.spendtracker.insights.Balances
+import com.shubham.spendtracker.insights.Cadence
 import com.shubham.spendtracker.insights.Upcoming
 import com.shubham.spendtracker.insights.UpcomingPayment
 import com.shubham.spendtracker.insights.MonthFlow
@@ -159,6 +160,7 @@ fun HomeScreen(
     onSetLowBalance: (Long) -> Unit,
     onDismissGap: (String) -> Unit,
     onDismissUpcoming: (com.shubham.spendtracker.data.UpcomingDebit) -> Unit = {},
+    onDismissRecurring: (RecurringPayment) -> Unit = {},
     splits: List<Split>,
     insights: OverviewInsights,
     actions: TxnActions,
@@ -281,10 +283,17 @@ fun HomeScreen(
         if (coming.isNotEmpty() || repeating.isNotEmpty()) {
             Entrance(2, playIntro) {
                 UpcomingCard(
-                    coming, repeating, insights.recurring.sumOf { it.typicalPaise }, showBalances,
+                    coming, repeating, insights.recurring.sumOf { it.monthlyEquivalentPaise }, showBalances,
                     onTapNotice = { dismissingUpcoming = it.notice },
                     onOpenRepeating = { r ->
-                        listQuery = PaymentQuery(payeeName(r.merchant) ?: r.merchant, 0, Long.MAX_VALUE, merchant = r.merchant, merchantKey = Categorizer.merchantKey(r.merchant))
+                        listQuery = PaymentQuery(
+                            title = payeeName(r.merchant) ?: r.merchant,
+                            from = 0,
+                            to = Long.MAX_VALUE,
+                            merchant = r.merchant,
+                            merchantKey = Categorizer.merchantKey(r.merchant),
+                            notRecurringAction = { onDismissRecurring(r) },
+                        )
                     },
                 )
             }
@@ -746,8 +755,13 @@ private fun RecurringRow(r: RecurringPayment, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(payeeName(r.merchant) ?: r.merchant, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val cadenceLabel = when (r.cadence) {
+                Cadence.WEEKLY -> "Every ${r.nextDue.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH)}"
+                Cadence.MONTHLY -> "Usually around the ${r.nextDue.dayOfMonth}${ordinal(r.nextDue.dayOfMonth)}"
+                Cadence.YEARLY -> "Once a year · ${r.nextDue.format(DateTimeFormatter.ofPattern("d MMM"))}"
+            }
             Text(
-                "Usually around the ${r.nextDue.dayOfMonth}${ordinal(r.nextDue.dayOfMonth)}",
+                cadenceLabel,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -123,4 +123,46 @@ class RecurringTest {
         assertEquals(LocalDate.parse("2026-10-10"), r.lastPaid)
         assertEquals(4, r.count)
     }
+
+    @Test fun detectsWeeklyCadenceWithThreeOrMorePayments() {
+        val twoOnly = listOf(
+            pay("Milk Basket", "2026-10-05", 200, "Groceries"),
+            pay("Milk Basket", "2026-10-12", 200, "Groceries"),
+        )
+        assertTrue(RecurringDetector.detect(twoOnly, LocalDate.parse("2026-10-15"), zone).isEmpty())
+
+        val three = twoOnly + pay("Milk Basket", "2026-10-19", 210, "Groceries")
+        val r = RecurringDetector.detect(three, LocalDate.parse("2026-10-22"), zone).single()
+        assertEquals(Cadence.WEEKLY, r.cadence)
+        assertEquals(LocalDate.parse("2026-10-26"), r.nextDue)
+        assertEquals(86666L, r.monthlyEquivalentPaise)
+
+        // Weekly bills drop off faster when overdue (> 4 days past nextDue).
+        assertTrue(RecurringDetector.detect(three, LocalDate.parse("2026-11-01"), zone).isEmpty())
+    }
+
+    @Test fun detectsYearlyCadenceAndNextYearDue() {
+        val txns = listOf(
+            pay("Amazon Prime", "2025-11-10", 1499, "Subscriptions"),
+            pay("Amazon Prime", "2026-11-10", 1499, "Subscriptions"),
+        )
+        val r = RecurringDetector.detect(txns, LocalDate.parse("2026-11-20"), zone).single()
+        assertEquals(Cadence.YEARLY, r.cadence)
+        assertEquals(LocalDate.parse("2027-11-10"), r.nextDue)
+        assertEquals(149900L / 12, r.monthlyEquivalentPaise)
+    }
+
+    @Test fun dismissedRecurringItemsAreHidden() {
+        val txns = listOf(
+            pay("Netflix", "2026-09-05", 199, "Subscriptions"),
+            pay("Netflix", "2026-10-05", 199, "Subscriptions"),
+            pay("Spotify", "2026-09-08", 119, "Subscriptions"),
+            pay("Spotify", "2026-10-08", 119, "Subscriptions"),
+        )
+        val all = RecurringDetector.detect(txns, LocalDate.parse("2026-10-20"), zone)
+        assertEquals(2, all.size)
+        val netflix = all.first { it.merchant == "Netflix" }
+        val kept = RecurringDetector.detect(txns, LocalDate.parse("2026-10-20"), zone, dismissed = setOf(netflix.dismissKey))
+        assertEquals(listOf("Spotify"), kept.map { it.merchant })
+    }
 }

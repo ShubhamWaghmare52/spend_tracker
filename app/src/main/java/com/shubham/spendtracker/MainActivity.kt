@@ -574,6 +574,7 @@ class MainActivity : FragmentActivity() {
                                 },
                                 onDismissGap = { DismissedGaps.dismiss(context, it) },
                                 onDismissUpcoming = { notice -> app.appScope.launch { app.repository.dismissUpcoming(notice) } },
+                                onDismissRecurring = { r -> com.shubham.spendtracker.data.DismissedRecurring.dismiss(context, r.dismissKey) },
                                 splits = splits,
                                 insights = overview,
                                 actions = actions,

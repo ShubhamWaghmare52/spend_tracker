@@ -220,6 +220,7 @@ data class PaymentQuery(
     val category: String? = null,
     val merchant: String? = null,
     val merchantKey: String? = null,
+    val notRecurringAction: (() -> Unit)? = null,
 ) {
     fun matches(t: Transaction): Boolean {
         if (t.timestamp !in from until to) return false
@@ -247,7 +248,12 @@ fun PaymentListSheet(query: PaymentQuery, txns: List<Transaction>, onDismiss: ()
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(Modifier.padding(horizontal = 20.dp)) {
-            Text(query.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(query.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                query.notRecurringAction?.let { dismiss ->
+                    TextButton(onClick = { dismiss(); onDismiss() }) { Text("Not recurring") }
+                }
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 buildString {

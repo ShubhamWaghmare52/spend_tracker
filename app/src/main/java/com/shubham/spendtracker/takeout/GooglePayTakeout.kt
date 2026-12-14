@@ -71,17 +71,24 @@ object GooglePayTakeout {
     }
 
     private fun readZip(stream: InputStream): List<Entry>? {
-        var found: MutableList<Entry>? = null
+        var activity: MutableList<Entry>? = null
+        var csv: MutableList<Entry>? = null
         ZipInputStream(stream).use { zip ->
             while (true) {
                 val e = zip.nextEntry ?: break
                 val path = e.name.replace('\\', '/').lowercase()
                 if (e.isDirectory || !isActivityFile(path)) continue
                 val data = zip.readBounded() ?: continue
-                parse(String(data, Charsets.UTF_8), path)?.let { (found ?: mutableListOf<Entry>().also { found = it }).addAll(it) }
+                val parsed = parse(String(data, Charsets.UTF_8), path) ?: continue
+                if (path.endsWith(".csv")) {
+                    (csv ?: mutableListOf<Entry>().also { csv = it }).addAll(parsed)
+                } else {
+                    (activity ?: mutableListOf<Entry>().also { activity = it }).addAll(parsed)
+                }
             }
         }
-        return found
+        // An export can carry both My Activity and a transactions CSV for the same payments: use one, not both.
+        return activity ?: csv
     }
 
     /** "Takeout/Google Pay/My Activity/My Activity.html", Transactions CSV, or Google Pay's page of a whole My Activity export. */
@@ -203,6 +210,7 @@ object GooglePayTakeout {
         val typeCol = col("transaction type", "type", "direction")
         val statusCol = col("status", "state")
         val partyCol = col("counterparty", "recipient", "merchant", "payee", "to", "description", "title", "details")
+        val productCol = col("product")
         val methodCol = col("payment method", "account", "method")
         val refCol = col("upi", "reference", "transaction id", "txn id", "ref")
 
@@ -210,6 +218,8 @@ object GooglePayTakeout {
             val timeRaw = row.getOrNull(timeCol)?.let(::clean) ?: return@mapNotNull null
             val ts = runCatching { Instant.parse(normalizeDigits(timeRaw)).toEpochMilli() }.getOrNull()
                 ?: parseTime(timeRaw) ?: return@mapNotNull null
+            val product = productCol?.let { row.getOrNull(it) }.orEmpty()
+            if (otherGoogleProduct.containsMatchIn(product)) return@mapNotNull null
             val status = statusCol?.let { row.getOrNull(it) }.orEmpty()
             if (status.isNotBlank() && notDone.containsMatchIn(status)) return@mapNotNull null
 
@@ -243,6 +253,9 @@ object GooglePayTakeout {
         """\b(payments?|transactions?|transfers?|bills?|recharge|upi|money|paid|sent|received|refunds?|cashback|rewards?|wallet|balance)\b""",
         RegexOption.IGNORE_CASE,
     )
+
+    // Play, YouTube and other Google purchases can sit in the same file; they are not UPI payments.
+    private val otherGoogleProduct = Regex("""play|youtube|google one|store|workspace|cloud|ads|fi\b""", RegexOption.IGNORE_CASE)
 
     // "Paid to Chai Point", "Received from Raj": the words before the name are not part of it.
     private val partyPhrase = Regex("""^(?:paid|sent|received|payment|money)?\s*(?:to|from|for)\s+(.+)$""", RegexOption.IGNORE_CASE)

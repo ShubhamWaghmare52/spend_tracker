@@ -442,7 +442,7 @@ class TransactionRepository(private val dao: TransactionDao) {
         if ('@' !in vpa) Categorizer.merchantKey(vpa)?.let { key ->
             if (dao.merchantAlias(key) != name) dao.saveMerchantAlias(MerchantAlias(key, name))
         }
-        renameMatchingMerchant(vpa, name)
+        dao.renamePayee(vpa, name)
     }
 
     /** Renames every payment matching [old] by normalized merchant key (for names) or exact VPA. */
@@ -487,7 +487,8 @@ class TransactionRepository(private val dao: TransactionDao) {
                     ?.lowercase()?.let { id -> id to merchant.trim() }
             pair?.let { (id, name) -> if (dao.payeeName(id) == null) dao.savePayeeName(PayeeName(id, name)) }
             // A name the user gave a merchant with no UPI ID (a backup keeps the new name, not the rule).
-            rawPayee?.trim()?.takeIf { '@' !in it && !it.equals(merchant.trim(), ignoreCase = true) }
+            // Merged rows are left out: their name comes from the UPI app's notification, not from the user.
+            rawPayee?.trim()?.takeIf { " + " !in row.sourceApp && '@' !in it && !it.equals(merchant.trim(), ignoreCase = true) }
                 ?.let { Categorizer.merchantKey(it) }
                 ?.let { key -> if (dao.merchantAlias(key) == null) dao.saveMerchantAlias(MerchantAlias(key, merchant.trim())) }
         }

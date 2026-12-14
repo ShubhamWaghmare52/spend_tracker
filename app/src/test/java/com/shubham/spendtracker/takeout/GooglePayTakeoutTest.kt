@@ -249,4 +249,26 @@ class GooglePayTakeoutTest {
         val csv = "Time,Total,Counterparty,Amount\n2025-11-12T19:45:12Z,9999,Chai Point,₹40.00\n"
         assertEquals(listOf("Chai Point"), GooglePayTakeout.parse(csv, "transactions.csv")!!.map { it.name })
     }
+
+    @Test fun zipWithBothMyActivityAndTransactionsCsvReadsEachPaymentOnce() {
+        val activity = "<html><body><div class=\"mdl-grid\">" +
+            cell("Paid ₹40.00 to Chai Point<br>12 Nov 2025, 19:45:12 IST<br>") + "</div></body></html>"
+        val csv = "Time,Transaction ID,Description,Product,Payment method,Status,Amount\n" +
+            "2025-11-12T14:15:12Z,abc,Paid to Chai Point,Google Pay,HDFC 1234,Completed,₹40.00\n" +
+            "2025-11-13T10:00:00Z,def,Movie rental,Google Play,HDFC 1234,Completed,₹120.00\n"
+        val zip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                z.putNextEntry(ZipEntry("Takeout/Google Pay/Google transactions/transactions_1234.csv")); z.write(csv.toByteArray()); z.closeEntry()
+                z.putNextEntry(ZipEntry("Takeout/Google Pay/My Activity/My Activity.html")); z.write(activity.toByteArray()); z.closeEntry()
+            }
+        }.toByteArray()
+        assertEquals(listOf("Chai Point"), GooglePayTakeout.read(zip, "takeout.zip").map { it.name })
+        // The CSV alone still works, and leaves out other Google products.
+        val csvOnly = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                z.putNextEntry(ZipEntry("Takeout/Google Pay/Google transactions/transactions_1234.csv")); z.write(csv.toByteArray()); z.closeEntry()
+            }
+        }.toByteArray()
+        assertEquals(listOf("Chai Point"), GooglePayTakeout.read(csvOnly, "takeout.zip").map { it.name })
+    }
 }

@@ -172,4 +172,33 @@ class UiPolishTest {
         rule.onNodeWithContentDescription("Hide amounts").assertHasClickAction().performClick()
         assertEquals(1, clicks)
     }
+
+    @Test fun settingsInfoButtonOpensItsDialogInsteadOfTogglingTheRow() {
+        var lock = false
+        rule.setContent {
+            SpendTheme {
+                SettingsScreen(
+                    settings = AppSettings.Values(),
+                    versionName = "1.17.1",
+                    onToggleLock = { lock = !lock },
+                    onToggleHideAmounts = {},
+                    onToggleShowBalances = {},
+                    onToggleUnusualAlerts = {},
+                    onThemeChange = {},
+                    onPaletteChange = {},
+                    onReportProblem = {},
+                    backup = AutoBackup.State(),
+                    onChooseBackupFolder = {},
+                    onBackUpNow = {},
+                    onTurnOffBackup = {},
+                    lastStatementImport = 0L,
+                    onImportStatement = {},
+                    onImportGooglePay = {},
+                )
+            }
+        }
+        rule.onNodeWithContentDescription("About App lock").performScrollTo().performClick()
+        org.junit.Assert.assertFalse("info click toggled the row", lock)
+        rule.onNodeWithText("OK").assertExists()
+    }
 }

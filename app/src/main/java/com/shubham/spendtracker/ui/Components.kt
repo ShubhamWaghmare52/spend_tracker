@@ -475,7 +475,6 @@ private fun RenamePayeeDialog(
                     supportingText = {
                         Text(
                             if (rawMerchant == null) "Shown on this payment"
-                            else if (' ' in rawMerchant.trim()) "Applies to past payments to $rawMerchant"
                             else "Applies to past and future payments to $rawMerchant",
                         )
                     },

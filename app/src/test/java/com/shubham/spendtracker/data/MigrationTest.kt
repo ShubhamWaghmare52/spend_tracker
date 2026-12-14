@@ -34,7 +34,7 @@ class MigrationTest {
             )
             db.execSQL("INSERT INTO splits (txnId, person, sharePaise, settledAt) VALUES (1, 'Rahul', 12500, NULL)")
         }
-        helper.runMigrationsAndValidate(name, 4, true, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4).close()
+        helper.runMigrationsAndValidate(name, 5, true, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5).close()
         assertSurvives()
     }
 
@@ -46,13 +46,25 @@ class MigrationTest {
             )
             db.execSQL("INSERT INTO splits (txnId, person, sharePaise, settledAt) VALUES (1, 'Rahul', 12500, NULL)")
         }
-        helper.runMigrationsAndValidate(name, 4, true, AppDatabase.MIGRATION_3_4).close()
+        helper.runMigrationsAndValidate(name, 5, true, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5).close()
+        assertSurvives()
+    }
+
+    @Test fun fromVersion4() {
+        helper.createDatabase(name, 4).use { db ->
+            db.execSQL(
+                "INSERT INTO transactions (id, amountPaise, type, merchant, accountLast4, source, sourceApp, timestamp, upiRef, category, rawText, note, tags) " +
+                    "VALUES (1, 25000, 'DEBIT', 'Swiggy', '1234', 'SMS', 'AD-HDFCBK-S', 1760000000000, NULL, 'Food', 'Sent Rs.250', 'lunch', 'Work')",
+            )
+            db.execSQL("INSERT INTO splits (txnId, person, sharePaise, settledAt) VALUES (1, 'Rahul', 12500, NULL)")
+        }
+        helper.runMigrationsAndValidate(name, 5, true, AppDatabase.MIGRATION_4_5).close()
         assertSurvives()
     }
 
     private fun assertSurvives() = runBlocking {
         val db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
             .allowMainThreadQueries()
             .build()
         try {
@@ -61,6 +73,8 @@ class MigrationTest {
             assertEquals("Rahul", dao.allSplits().single().person)
             dao.savePayeeName(PayeeName("meera@okaxis", "Meera S"))
             assertEquals("Meera S", dao.payeeName("meera@okaxis"))
+            dao.saveMerchantAlias(MerchantAlias("shriganeshtravels", "Ganesh Travels"))
+            assertEquals("Ganesh Travels", dao.merchantAlias("shriganeshtravels"))
         } finally {
             db.close()
         }

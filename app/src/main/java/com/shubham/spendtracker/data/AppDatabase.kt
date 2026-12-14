@@ -136,13 +136,22 @@ interface TransactionDao {
     /** Gives every payment to [vpa] that's still named by the UPI ID its UPI app's name. */
     @Query("UPDATE transactions SET merchant = :name WHERE LOWER(merchant) = :vpa")
     suspend fun renamePayee(vpa: String, name: String)
+
+    @Query("SELECT name FROM merchant_aliases WHERE aliasKey = :key")
+    suspend fun merchantAlias(key: String): String?
+
+    @Query("SELECT * FROM merchant_aliases")
+    suspend fun merchantAliases(): List<MerchantAlias>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveMerchantAlias(alias: MerchantAlias)
 }
 
 data class AccountSource(val sourceApp: String, val accountLast4: String?)
 
 @Database(
-    entities = [Transaction::class, MerchantCategory::class, Split::class, UpcomingDebit::class, PayeeName::class],
-    version = 4,
+    entities = [Transaction::class, MerchantCategory::class, Split::class, UpcomingDebit::class, PayeeName::class, MerchantAlias::class],
+    version = 5,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -179,13 +188,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v5: persistent aliases for renamed multi-word merchants. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `merchant_aliases` (`aliasKey` TEXT NOT NULL, `name` TEXT NOT NULL, PRIMARY KEY(`aliasKey`))")
+            }
+        }
+
         const val SPLITS_TABLE = "CREATE TABLE IF NOT EXISTS `splits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
             "`txnId` INTEGER NOT NULL, `person` TEXT NOT NULL, `sharePaise` INTEGER NOT NULL, `settledAt` INTEGER)"
         const val SPLITS_INDEX = "CREATE INDEX IF NOT EXISTS `index_splits_txnId` ON `splits` (`txnId`)"
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "spend.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

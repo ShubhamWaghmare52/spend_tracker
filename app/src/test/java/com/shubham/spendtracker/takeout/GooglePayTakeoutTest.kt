@@ -228,4 +228,25 @@ class GooglePayTakeoutTest {
         }.toByteArray()
         assertEquals(2, GooglePayTakeout.read(zip, "takeout.zip").size)
     }
+
+    @Test fun marathiNightHoursAreReadAsNightNotAfternoon() {
+        assertEquals(at(2025, 11, 12, 1, 30), GooglePayTakeout.parseTime("१२ नोव्हेंबर २०२५, रात्री १:३०:०० भा.मा.वे."))
+        assertEquals(at(2025, 11, 12, 0, 10), GooglePayTakeout.parseTime("१२ नोव्हेंबर २०२५, रात्री १२:१०:०० भा.मा.वे."))
+        assertEquals(at(2025, 11, 12, 22, 5), GooglePayTakeout.parseTime("१२ नोव्हेंबर २०२५, रात्री १०:०५:०० भा.मा.वे."))
+        assertEquals(at(2025, 11, 12, 12, 30), GooglePayTakeout.parseTime("१२ नोव्हेंबर २०२५, दुपारी १२:३०:०० भा.मा.वे."))
+    }
+
+    @Test fun csvDescriptionsThatSayWhatHappenedDoNotNameAnyone() {
+        val csv = "Time,Transaction ID,Description,Product,Payment method,Status,Amount\n" +
+            "2025-11-12T19:45:12Z,abc,Bill payment,Google Pay,HDFC 1234,Completed,₹250.00\n" +
+            "2025-11-13T10:00:00Z,def,Paid to Chai Point,Google Pay,HDFC 1234,Completed,₹40.00\n"
+        val entries = GooglePayTakeout.parse(csv, "transactions.csv")!!
+        assertEquals(listOf(null, "Chai Point"), entries.map { it.name })
+    }
+
+    @Test fun csvShortColumnNamesNeedAWholeHeaderMatch() {
+        // "Total" contains "to" but is not the payee column.
+        val csv = "Time,Total,Counterparty,Amount\n2025-11-12T19:45:12Z,9999,Chai Point,₹40.00\n"
+        assertEquals(listOf("Chai Point"), GooglePayTakeout.parse(csv, "transactions.csv")!!.map { it.name })
+    }
 }

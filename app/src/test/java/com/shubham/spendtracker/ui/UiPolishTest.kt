@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onFirst
@@ -18,6 +19,7 @@ import com.shubham.spendtracker.data.AutoBackup
 import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -162,5 +164,12 @@ class UiPolishTest {
         rule.onNodeWithText("Pick a payment to see its details").assertIsDisplayed()
         rule.onNodeWithText("Swiggy").performClick()
         rule.onNodeWithText("Show original message").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun eyeToggleStaysClickableAndLabelled() {
+        var clicks = 0
+        rule.setContent { SpendTheme { EyeToggle(hidden = false, onClick = { clicks++ }) } }
+        rule.onNodeWithContentDescription("Hide amounts").assertHasClickAction().performClick()
+        assertEquals(1, clicks)
     }
 }

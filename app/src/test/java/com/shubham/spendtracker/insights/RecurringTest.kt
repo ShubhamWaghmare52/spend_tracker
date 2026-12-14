@@ -124,21 +124,23 @@ class RecurringTest {
         assertEquals(4, r.count)
     }
 
-    @Test fun detectsWeeklyCadenceWithThreeOrMorePayments() {
-        val twoOnly = listOf(
+    @Test fun detectsWeeklyCadenceOnlyFromFourPayments() {
+        val three = listOf(
             pay("Milk Basket", "2026-10-05", 200, "Groceries"),
             pay("Milk Basket", "2026-10-12", 200, "Groceries"),
+            pay("Milk Basket", "2026-10-19", 210, "Groceries"),
         )
-        assertTrue(RecurringDetector.detect(twoOnly, LocalDate.parse("2026-10-15"), zone).isEmpty())
+        // Three weekly visits to a stall are a habit, not yet a bill.
+        assertTrue(RecurringDetector.detect(three, LocalDate.parse("2026-10-22"), zone).isEmpty())
 
-        val three = twoOnly + pay("Milk Basket", "2026-10-19", 210, "Groceries")
-        val r = RecurringDetector.detect(three, LocalDate.parse("2026-10-22"), zone).single()
+        val four = three + pay("Milk Basket", "2026-10-26", 200, "Groceries")
+        val r = RecurringDetector.detect(four, LocalDate.parse("2026-10-29"), zone).single()
         assertEquals(Cadence.WEEKLY, r.cadence)
-        assertEquals(LocalDate.parse("2026-10-26"), r.nextDue)
+        assertEquals(LocalDate.parse("2026-11-02"), r.nextDue)
         assertEquals(86666L, r.monthlyEquivalentPaise)
 
         // Weekly bills drop off faster when overdue (> 4 days past nextDue).
-        assertTrue(RecurringDetector.detect(three, LocalDate.parse("2026-11-01"), zone).isEmpty())
+        assertTrue(RecurringDetector.detect(four, LocalDate.parse("2026-11-10"), zone).isEmpty())
     }
 
     @Test fun detectsYearlyCadenceAndNextYearDue() {

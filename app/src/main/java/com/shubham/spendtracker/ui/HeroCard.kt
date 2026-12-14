@@ -209,7 +209,7 @@ private fun LimitRing(spent: Long, limit: Long, pace: Float?, period: Period, fi
 
 /** Privacy-mode switch drawn to match the card (core icons have no eye glyph). */
 @Composable
-private fun EyeToggle(hidden: Boolean, onClick: () -> Unit) {
+internal fun EyeToggle(hidden: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .minimumInteractiveComponentSize() // 48dp tap target around the small glyph

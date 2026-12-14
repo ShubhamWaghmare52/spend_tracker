@@ -1,0 +1,4 @@
+Transaction time,Transaction ID,Transaction type,Status,Amount,Payment method,Description
+2025-11-12 19:45:12 IST,512345678902,Sent,Completed,₹250.00,Bank Account XXXXXX4321,Corner Bookshop
+13/11/2025 09:05:00 IST,512345678903,Received,Completed,₹750.00,Bank Account XXXXXX1234,Siddharth
+14/11/2025 10:00:00 IST,512345678904,Sent,Failed,₹99.00,Bank Account XXXXXX4321,Ignored Shop

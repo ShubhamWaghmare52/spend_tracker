@@ -1,0 +1,18 @@
+{
+  "activity": [
+    {
+      "header": "Google Pay",
+      "title": "Paid ₹250.00 to Metro Cafe using Bank Account XXXXXX4321",
+      "time": "2025-11-12T14:15:12Z",
+      "products": ["Google Pay"],
+      "details": [{"name": "Completed"}, {"name": "UPI transaction ID: 612345678901"}]
+    },
+    {
+      "header": "Google Pay",
+      "title": "Received ₹900.00 from Ankit",
+      "time": "13/11/2025, 09:30:00 IST",
+      "products": ["GPay"],
+      "details": [{"name": "Completed"}]
+    }
+  ]
+}

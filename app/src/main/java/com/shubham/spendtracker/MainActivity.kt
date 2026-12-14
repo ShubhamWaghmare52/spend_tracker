@@ -792,7 +792,7 @@ class MainActivity : FragmentActivity() {
             withContext(Dispatchers.Main) { pendingPdf = null }
             "Couldn't read the statement"
         } finally {
-            withContext(Dispatchers.Main) { importingStatementName = null }
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { importingStatementName = null }
         }
         toast(message)
     }

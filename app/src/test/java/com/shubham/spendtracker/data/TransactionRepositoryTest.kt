@@ -342,4 +342,37 @@ class TransactionRepositoryTest {
             freshDb.close()
         }
     }
+
+    @Test fun revertingPayeeToVpaClearsLearnedNameAndStatementBackupRestoresHandle() = runBlocking {
+        val ts = LocalDate.of(2026, 11, 3).atTime(9, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val stmt = BankStatement(
+            bank = "Bank of Baroda", last4 = "1319", holder = null,
+            lines = listOf(StatementLine(LocalDate.of(2026, 11, 3), "UPI/650000000778/09:00:00/UPI/rushikeshkumbhar.r1/UPI", null, 12000, TxnType.DEBIT, null)),
+        )
+        repo.importStatement(stmt)
+        val added = repo.allOnce().single()
+        repo.renamePayee(added, "Rushikesh")
+        assertEquals("Rushikesh", repo.allOnce().single().merchant)
+
+        // Statement backup/restore recovers the truncated handle -> name mapping.
+        val csv = repo.backupCsv().first
+        val freshDb = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            val freshRepo = TransactionRepository(freshDb.transactions())
+            assertEquals(1, freshRepo.importBackup(CsvBackup.read(csv)))
+            assertEquals("Rushikesh", freshDb.transactions().payeeName("rushikeshkumbhar.r1"))
+        } finally {
+            freshDb.close()
+        }
+
+        // Reverting back to the raw VPA clears the learned name so Takeout can name it again later.
+        val sms = repo.ingest(parsed(5000, merchant = "q888999@ybl", ts = ts + 10_000, sourceApp = "JD-BOBSMS-S"))!!
+        repo.renamePayee(sms, "Temp Name")
+        repo.renamePayee(repo.allOnce().single { it.id == sms.id }, "q888999@ybl")
+        assertEquals(null, db.transactions().payeeName("q888999@ybl"))
+        val r = repo.importGooglePayNames(listOf(GooglePayTakeout.Entry(ts + 10_000, 5000, TxnType.DEBIT, "Real Shop", null, null)))
+        assertEquals(1, r.named)
+        assertEquals("Real Shop", repo.allOnce().single { it.id == sms.id }.merchant)
+    }
 }

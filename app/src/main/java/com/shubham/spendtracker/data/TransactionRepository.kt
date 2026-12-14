@@ -411,10 +411,14 @@ class TransactionRepository(private val dao: TransactionDao) {
                 return@withLock
             }
             val oldLower = old.lowercase()
+            val newLower = newName.lowercase()
             dao.payeeNames()
                 .filter { it.name.equals(old, ignoreCase = true) || it.vpa.equals(oldLower, ignoreCase = true) }
-                .forEach { dao.savePayeeName(it.copy(name = newName)) }
-            if (' ' !in old) dao.savePayeeName(PayeeName(oldLower, newName))
+                .forEach {
+                    if (it.vpa == newLower) dao.deletePayeeName(it.vpa)
+                    else dao.savePayeeName(it.copy(name = newName))
+                }
+            if (' ' !in old && oldLower != newLower) dao.savePayeeName(PayeeName(oldLower, newName))
             dao.renamePayee(oldLower, newName)
             if (txn.type == TxnType.DEBIT) {
                 val oldCat = Categorizer.merchantKey(old)?.let { dao.merchantCategory(it) }
@@ -456,7 +460,7 @@ class TransactionRepository(private val dao: TransactionDao) {
                 else -> null
             }
             val pair = Deduper.payeePair(rawPayee, merchant)
-                ?: rawPayee?.trim()?.takeIf { row.source == TxnSource.STATEMENT && !it.equals(merchant.trim(), ignoreCase = true) && TakeoutNames.isTruncatedHandle(it) && '@' !in merchant && ' ' !in it }
+                ?: rawPayee?.trim()?.takeIf { row.source == TxnSource.STATEMENT && !it.equals(merchant.trim(), ignoreCase = true) && TakeoutNames.isTruncatedHandle(it) && '@' !in merchant }
                     ?.lowercase()?.let { id -> id to merchant.trim() }
             pair?.let { (id, name) -> if (dao.payeeName(id) == null) dao.savePayeeName(PayeeName(id, name)) }
         }
@@ -468,7 +472,7 @@ class TransactionRepository(private val dao: TransactionDao) {
     private fun statementPayeeFromRaw(row: Transaction): String? {
         val linePart = row.rawText.substringAfter(" statement, ", "").takeIf { it.isNotEmpty() } ?: return null
         val afterDate = linePart.substringAfter(": ", "").takeIf { it.isNotEmpty() } ?: return null
-        val narration = afterDate.replace(Regex(""" \(ref [^)]+\)$"""), "")
+        val narration = afterDate.replace(REF_SUFFIX, "")
         val date = java.time.Instant.ofEpochMilli(row.timestamp).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
         val line = com.shubham.spendtracker.statement.StatementLine(date, narration, row.upiRef, row.amountPaise, row.type, null)
         return com.shubham.spendtracker.statement.Narration.read(line, holder = null, bank = Deduper.bankOf(row)).payee
@@ -653,5 +657,7 @@ class TransactionRepository(private val dao: TransactionDao) {
     companion object {
         /** How long past its due day a notice is kept (the Overview shows it for a day or two after). */
         const val UPCOMING_KEEP_MS = 30L * 24 * 60 * 60 * 1000
+
+        private val REF_SUFFIX = Regex(""" \(ref [^)]+\)$""")
     }
 }

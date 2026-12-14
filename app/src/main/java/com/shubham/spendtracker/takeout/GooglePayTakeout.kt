@@ -54,9 +54,14 @@ object GooglePayTakeout {
         val stream = BufferedInputStream(input)
         stream.mark(4)
         val header = ByteArray(4)
-        val n = stream.read(header)
+        var read = 0
+        while (read < header.size) {
+            val k = stream.read(header, read, header.size - read)
+            if (k < 0) break
+            read += k
+        }
         stream.reset()
-        val isZip = n >= 4 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
+        val isZip = read >= 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
         val entries = if (isZip) {
             readZip(stream)
         } else {

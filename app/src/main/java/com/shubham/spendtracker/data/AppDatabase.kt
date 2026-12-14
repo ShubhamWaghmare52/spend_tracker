@@ -133,6 +133,9 @@ interface TransactionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun savePayeeName(p: PayeeName)
 
+    @Query("DELETE FROM payee_names WHERE vpa = :vpa")
+    suspend fun deletePayeeName(vpa: String)
+
     /** Gives every payment to [vpa] that's still named by the UPI ID its UPI app's name. */
     @Query("UPDATE transactions SET merchant = :name WHERE LOWER(merchant) = :vpa")
     suspend fun renamePayee(vpa: String, name: String)

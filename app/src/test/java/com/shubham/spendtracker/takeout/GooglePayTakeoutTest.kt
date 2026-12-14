@@ -167,6 +167,22 @@ class GooglePayTakeoutTest {
         assertEquals("Airtel Prepaid", entries.single().name)
     }
 
+    @Test fun streamsZipEvenWhenUnderlyingStreamYieldsOneByteAtATime() {
+        val sample = "<html><body><div class=\"mdl-grid\">" +
+            cell("Paid ₹120.00 to Chai Point<br>12 Nov 2025, 19:45:12 IST<br>") +
+            "</div></body></html>"
+        val zip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                z.putNextEntry(ZipEntry("Takeout/Google Pay/My Activity/My Activity.html")); z.write(sample.toByteArray()); z.closeEntry()
+            }
+        }.toByteArray()
+        val trickle = object : java.io.FilterInputStream(zip.inputStream()) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, minOf(len, 1))
+        }
+        val entries = GooglePayTakeout.read(trickle, "takeout.zip")
+        assertEquals(listOf("Chai Point"), entries.map { it.name })
+    }
+
     @Test fun namesTruncatedHandlesWithoutAtSign() {
         val t0 = at(2025, 11, 12, 10, 0)
         val existing = listOf(

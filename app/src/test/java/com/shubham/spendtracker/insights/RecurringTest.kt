@@ -90,4 +90,37 @@ class RecurringTest {
         val r = RecurringDetector.detect(txns, LocalDate.parse("2026-11-10"), zone).single()
         assertEquals(LocalDate.parse("2026-10-04"), r.lastPaid)
     }
+
+    @Test fun truncatedQrHandlesWithoutAtSignStaySeparate() {
+        val txns = listOf(
+            pay("paytmqr281005050101", "2026-10-04", 500, "Other"),
+            pay("paytmqr281005050202", "2026-11-04", 510, "Other"),
+            pay("bharatpe.9001112223", "2026-10-05", 400, "Other"),
+            pay("bharatpe.9004445556", "2026-11-05", 410, "Other"),
+        )
+        assertTrue(RecurringDetector.detect(txns, LocalDate.parse("2026-11-10"), zone).isEmpty())
+    }
+
+    @Test fun differentShopsWithCommonPrefixArentMerged() {
+        val txns = listOf(
+            pay("SHRI RAM MEDICAL", "2026-09-04", 500, "Health"),
+            pay("SHRI RAM MEDICAL", "2026-10-04", 500, "Health"),
+            pay("SHRI GANESH TRAVELS", "2026-11-04", 520, "Travel"),
+        )
+        val r = RecurringDetector.detect(txns, LocalDate.parse("2026-11-10"), zone).single()
+        assertEquals(LocalDate.parse("2026-10-04"), r.lastPaid)
+        assertEquals(2, r.count)
+    }
+
+    @Test fun catchUpCountsEveryLaterMonthUnderAlias() {
+        val txns = listOf(
+            pay("AIRTEL PAYMENTS BANK LIMI", "2026-06-10", 399),
+            pay("AIRTEL PAYMENTS BANK LIMI", "2026-07-10", 399),
+            pay("Airtel", "2026-08-10", 399),
+            pay("Airtel", "2026-10-10", 399),
+        )
+        val r = RecurringDetector.detect(txns, LocalDate.parse("2026-10-20"), zone).single()
+        assertEquals(LocalDate.parse("2026-10-10"), r.lastPaid)
+        assertEquals(4, r.count)
+    }
 }

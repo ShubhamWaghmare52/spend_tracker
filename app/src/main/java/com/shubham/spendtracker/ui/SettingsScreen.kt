@@ -181,6 +181,7 @@ fun SettingsScreen(
                     "(net banking or your bank's app → Statement → download as PDF, Excel, XLS or CSV) and the payments missing here are added. " +
                     "Ones already here are skipped. Only the payments are read: not your address, customer ID or full account number.",
             )
+            Divider()
             ActionRow(
                 "🏷️", "Name payees from Google Pay history",
                 "Google Takeout file (.zip, HTML or JSON)",

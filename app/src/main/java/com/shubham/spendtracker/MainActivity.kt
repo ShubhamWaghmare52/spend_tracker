@@ -148,6 +148,7 @@ class MainActivity : FragmentActivity() {
     private var pendingPdf by mutableStateOf<PendingPdfPassword?>(null)
     private var unlockingPdf by mutableStateOf(false)
     private var importingStatementName by mutableStateOf<String?>(null)
+    private var importingTakeoutName by mutableStateOf<String?>(null)
 
     // The app's theme decides the status/navigation bar icon colour. The splash screen and the
     // fingerprint dialog can reset it when they close, so it's re-applied after each of those.
@@ -363,6 +364,7 @@ class MainActivity : FragmentActivity() {
                         removeSplits = { t -> app.appScope.launch { app.repository.removeSplits(t) } },
                         setSettled = { sp, on -> app.appScope.launch { app.repository.setSettled(sp, on) } },
                         addPayment = { p -> app.appScope.launch { app.repository.addManual(p) } },
+                        renamePayee = { t, name -> app.appScope.launch { app.repository.renamePayee(t, name) } },
                         reportWrongReading = { t -> CrashReporter.sendWrongReading(context, t) },
                         categoryOrder = { categoryOrder.value },
                     )
@@ -604,16 +606,21 @@ class MainActivity : FragmentActivity() {
                         )
                     }
                 }
-                if (importingStatementName != null && pendingPdf == null && !locked) {
+                val importProgress = when {
+                    importingStatementName != null && pendingPdf == null -> "Reading statement" to importingStatementName.orEmpty()
+                    importingTakeoutName != null -> "Reading Google Pay history" to importingTakeoutName.orEmpty()
+                    else -> null
+                }
+                if (importProgress != null && !locked) {
                     AlertDialog(
                         onDismissRequest = {},
-                        title = { Text("Reading statement") },
+                        title = { Text(importProgress.first) },
                         text = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator()
                                 Spacer(Modifier.width(16.dp))
                                 Column {
-                                    Text(importingStatementName.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                                    Text(importProgress.second, style = MaterialTheme.typography.bodyMedium)
                                     Text(
                                         "Extracting and matching payments on your device…",
                                         style = MaterialTheme.typography.bodySmall,
@@ -795,12 +802,15 @@ class MainActivity : FragmentActivity() {
      * Adds no payments.
      */
     private suspend fun importGooglePayHistory(uri: Uri) {
+        withContext(Dispatchers.Main) { importingTakeoutName = "Google Pay export" }
         val message = try {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("no stream")
             val name = runCatching {
                 contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
             }.getOrNull()
-            val entries = com.shubham.spendtracker.takeout.GooglePayTakeout.read(bytes, name)
+            if (name != null) withContext(Dispatchers.Main) { importingTakeoutName = name }
+            val entries = contentResolver.openInputStream(uri)?.use { stream ->
+                com.shubham.spendtracker.takeout.GooglePayTakeout.read(stream, name)
+            } ?: error("no stream")
             val r = spendApp.repository.importGooglePayNames(entries)
             // A toast shows two lines at most, so this stays short.
             when {
@@ -813,6 +823,8 @@ class MainActivity : FragmentActivity() {
             e.message ?: "That isn't a Google Pay history file"
         } catch (_: Exception) {
             "Couldn't read the Google Pay history"
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { importingTakeoutName = null }
         }
         toast(message)
     }

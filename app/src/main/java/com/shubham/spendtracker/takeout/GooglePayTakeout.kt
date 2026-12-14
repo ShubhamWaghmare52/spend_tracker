@@ -3,7 +3,9 @@ package com.shubham.spendtracker.takeout
 import com.shubham.spendtracker.parser.TxnType
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -42,16 +44,33 @@ object GooglePayTakeout {
      * Every Google Pay payment in [bytes], oldest first. Throws [IllegalArgumentException] with a short
      * message for the user when the file has no Google Pay activity.
      */
-    fun read(bytes: ByteArray, fileName: String?): List<Entry> {
-        val isZip = bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
-        val entries = if (isZip) readZip(bytes) else parse(String(bytes, Charsets.UTF_8), fileName)
+    fun read(bytes: ByteArray, fileName: String?): List<Entry> = read(ByteArrayInputStream(bytes), fileName)
+
+    /**
+     * Streams a Google Takeout `.zip`, HTML or JSON file without buffering the whole archive in memory.
+     * Throws [IllegalArgumentException] with a short message for the user when the file has no Google Pay activity.
+     */
+    fun read(input: InputStream, fileName: String?): List<Entry> {
+        val stream = BufferedInputStream(input)
+        stream.mark(4)
+        val header = ByteArray(4)
+        val n = stream.read(header)
+        stream.reset()
+        val isZip = n >= 4 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
+        val entries = if (isZip) {
+            readZip(stream)
+        } else {
+            val data = stream.readBounded()
+                ?: throw IllegalArgumentException("That file is too large to be Google Pay activity")
+            parse(String(data, Charsets.UTF_8), fileName)
+        }
         if (entries == null) throw IllegalArgumentException("No Google Pay activity in that file")
         return entries.sortedBy { it.timestamp }
     }
 
-    private fun readZip(bytes: ByteArray): List<Entry>? {
+    private fun readZip(stream: InputStream): List<Entry>? {
         var found: MutableList<Entry>? = null
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+        ZipInputStream(stream).use { zip ->
             while (true) {
                 val e = zip.nextEntry ?: break
                 val path = e.name.replace('\\', '/').lowercase()
@@ -71,7 +90,7 @@ object GooglePayTakeout {
         return "myactivity" in compact && ("googlepay" in compact || "gpay" in compact)
     }
 
-    private fun ZipInputStream.readBounded(): ByteArray? {
+    private fun InputStream.readBounded(): ByteArray? {
         val out = java.io.ByteArrayOutputStream()
         val buf = ByteArray(64 * 1024)
         var total = 0L
@@ -94,30 +113,35 @@ object GooglePayTakeout {
 
     // ---- HTML -------------------------------------------------------------------------------------------
 
+    private fun cellRegex(cls: String) =
+        Regex("""<(div|p)\s+class="[^"]*${Regex.escape(cls)}[^"]*"[^>]*>(.*?)</\1>""", RegexOption.DOT_MATCHES_ALL)
+
     private val outerCell = Regex("""<div class="[^"]*\bouter-cell\b""")
+    private val titleCell = cellRegex("mdl-typography--title")
+    private val bodyCell = cellRegex("mdl-typography--body-1")
+    private val captionCell = cellRegex("mdl-typography--caption")
+    private val brTag = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+    private val htmlTag = Regex("<[^>]+>")
+    private val htmlEntity = Regex("""&#(x?)([0-9a-fA-F]+);""")
 
     private fun parseHtml(html: String): List<Entry>? {
         if (!outerCell.containsMatchIn(html)) return null
         return html.split(outerCell).drop(1).mapNotNull { chunk ->
-            val product = lines(cell(chunk, "mdl-typography--title")).firstOrNull()
+            val product = lines(titleCell.find(chunk)?.groupValues?.get(2).orEmpty()).firstOrNull()
             if (product != null && !isGooglePay(product)) return@mapNotNull null
-            val body = lines(cell(chunk, "mdl-typography--body-1"))
-            val caption = lines(cell(chunk, "mdl-typography--caption"))
+            val body = lines(bodyCell.find(chunk)?.groupValues?.get(2).orEmpty())
+            val caption = lines(captionCell.find(chunk)?.groupValues?.get(2).orEmpty())
             val time = body.firstNotNullOfOrNull(::parseTime) ?: return@mapNotNull null
             entry(body.filter { parseTime(it) == null }, caption, time)
         }
     }
 
-    private fun cell(chunk: String, cls: String): String =
-        Regex("""<(div|p)\s+class="[^"]*${Regex.escape(cls)}[^"]*"[^>]*>(.*?)</\1>""", RegexOption.DOT_MATCHES_ALL)
-            .find(chunk)?.groupValues?.get(2).orEmpty()
-
     private fun lines(fragment: String): List<String> =
-        unescape(fragment.replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n").replace(Regex("<[^>]+>"), ""))
+        unescape(fragment.replace(brTag, "\n").replace(htmlTag, ""))
             .split('\n').map(::clean).filter { it.isNotEmpty() }
 
     private fun unescape(s: String): String =
-        s.replace(Regex("""&#(x?)([0-9a-fA-F]+);""")) { m ->
+        s.replace(htmlEntity) { m ->
             val code = m.groupValues[2].toIntOrNull(if (m.groupValues[1].isEmpty()) 10 else 16)
             code?.let { String(Character.toChars(it)) } ?: m.value
         }
@@ -156,7 +180,7 @@ object GooglePayTakeout {
         RegexOption.IGNORE_CASE,
     )
     private val using = Regex("""\s+using\s+(.+?)\s*$""", RegexOption.IGNORE_CASE)
-    private val party = Regex("""^\s*(?:to|from)\s+(.+?)\s*$""", RegexOption.IGNORE_CASE)
+    private val party = Regex("""^\s*(?:to|from|for)\s+(.+?)\s*$""", RegexOption.IGNORE_CASE)
     private val upiRef = Regex("""\bUPI\b[^\d\n]{0,30}?(\d{12})\b""", RegexOption.IGNORE_CASE)
     private val notDone = Regex("""\b(failed|failure|cancel+ed|declined|pending|expired|reversed|refunded|in progress)\b""", RegexOption.IGNORE_CASE)
 

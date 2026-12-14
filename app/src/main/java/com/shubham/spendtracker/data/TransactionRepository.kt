@@ -397,6 +397,35 @@ class TransactionRepository(private val dao: TransactionDao) {
         if (txn.type == TxnType.DEBIT) Categorizer.merchantKey(newName)?.let { dao.saveMerchantCategory(MerchantCategory(it, category)) }
     }
 
+    /**
+     * Gives [txn] (and other payments with the same merchant or learned VPA) [rawName], remembering any
+     * VPA mapping so future payments inherit it.
+     */
+    suspend fun renamePayee(txn: Transaction, rawName: String) {
+        val newName = rawName.trim().replace(Regex("""\s+"""), " ").takeIf { it.isNotEmpty() } ?: return
+        val old = txn.merchant?.trim()?.takeIf { it.isNotEmpty() }
+        if (old == newName) return
+        ingestLock.withLock {
+            if (old == null) {
+                dao.update(txn.copy(merchant = newName))
+                return@withLock
+            }
+            val oldLower = old.lowercase()
+            dao.payeeNames()
+                .filter { it.name.equals(old, ignoreCase = true) || it.vpa.equals(oldLower, ignoreCase = true) }
+                .forEach { dao.savePayeeName(it.copy(name = newName)) }
+            if (' ' !in old) dao.savePayeeName(PayeeName(oldLower, newName))
+            dao.renamePayee(oldLower, newName)
+            if (txn.type == TxnType.DEBIT) {
+                val oldCat = Categorizer.merchantKey(old)?.let { dao.merchantCategory(it) }
+                val newKey = Categorizer.merchantKey(newName)
+                if (oldCat != null && newKey != null && dao.merchantCategory(newKey) == null) {
+                    dao.saveMerchantCategory(MerchantCategory(newKey, oldCat))
+                }
+            }
+        }
+    }
+
     /** Remembers [name] for the UPI ID [vpa] and shows it on past payments still named by the ID. */
     private suspend fun learnPayee(vpa: String, name: String) {
         if (dao.payeeName(vpa) != name) dao.savePayeeName(PayeeName(vpa, name))
@@ -404,9 +433,9 @@ class TransactionRepository(private val dao: TransactionDao) {
     }
 
     /**
-     * Learns payee names from payments already merged with a UPI app's notification, which the SMS names
-     * by UPI ID, and names every other payment to those IDs. For history recorded before names were learned.
-     * Returns how many names are known.
+     * Learns payee names from payments already merged with a UPI app's notification, or renamed from a
+     * UPI ID on SMS/statements, and names every other payment to those IDs. For history recorded before
+     * names were learned or restored from backup. Returns how many names are known.
      */
     suspend fun learnPayeeNamesFromHistory(): Int = ingestLock.withLock {
         learnPayeeNamesLocked()
@@ -414,17 +443,35 @@ class TransactionRepository(private val dao: TransactionDao) {
 
     private suspend fun learnPayeeNamesLocked(): Int {
         for (row in dao.all()) {
-            if (" + " !in row.sourceApp || row.merchant == null || '@' in row.merchant) continue
-            // The merged row keeps the bank's SMS text; read the UPI ID back from it.
-            val vpa = row.sourceApp.split(" + ").firstNotNullOfOrNull { sender ->
-                SmsParser.parse(sender, row.rawText, row.timestamp)
+            val merchant = row.merchant ?: continue
+            if ('@' in merchant) continue
+            val rawPayee = when {
+                " + " in row.sourceApp -> row.sourceApp.split(" + ").firstNotNullOfOrNull { sender ->
+                    SmsParser.parse(sender, row.rawText, row.timestamp)
+                        ?.takeIf { it.type == row.type && it.amountPaise == row.amountPaise }?.merchant
+                }
+                row.source == TxnSource.SMS -> SmsParser.parse(row.sourceApp, row.rawText, row.timestamp)
                     ?.takeIf { it.type == row.type && it.amountPaise == row.amountPaise }?.merchant
+                row.source == TxnSource.STATEMENT -> statementPayeeFromRaw(row)
+                else -> null
             }
-            Deduper.payeePair(vpa, row.merchant)?.let { (id, name) -> if (dao.payeeName(id) == null) dao.savePayeeName(PayeeName(id, name)) }
+            val pair = Deduper.payeePair(rawPayee, merchant)
+                ?: rawPayee?.trim()?.takeIf { row.source == TxnSource.STATEMENT && !it.equals(merchant.trim(), ignoreCase = true) && TakeoutNames.isTruncatedHandle(it) && '@' !in merchant && ' ' !in it }
+                    ?.lowercase()?.let { id -> id to merchant.trim() }
+            pair?.let { (id, name) -> if (dao.payeeName(id) == null) dao.savePayeeName(PayeeName(id, name)) }
         }
         val names = dao.payeeNames()
         names.forEach { dao.renamePayee(it.vpa, it.name) }
         return names.size
+    }
+
+    private fun statementPayeeFromRaw(row: Transaction): String? {
+        val linePart = row.rawText.substringAfter(" statement, ", "").takeIf { it.isNotEmpty() } ?: return null
+        val afterDate = linePart.substringAfter(": ", "").takeIf { it.isNotEmpty() } ?: return null
+        val narration = afterDate.replace(Regex(""" \(ref [^)]+\)$"""), "")
+        val date = java.time.Instant.ofEpochMilli(row.timestamp).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val line = com.shubham.spendtracker.statement.StatementLine(date, narration, row.upiRef, row.amountPaise, row.type, null)
+        return com.shubham.spendtracker.statement.Narration.read(line, holder = null, bank = Deduper.bankOf(row)).payee
     }
 
     suspend fun allOnce(): List<Transaction> = dao.all()
@@ -443,15 +490,18 @@ class TransactionRepository(private val dao: TransactionDao) {
         val plan = TakeoutNames.plan(entries, before, known)
         var named = 0
         var categorized = 0
+        var own: List<String>? = null
         for ((id, name) in plan.names) {
             val rows = before.filter { it.merchant?.trim()?.lowercase() == id }
             learnPayee(id, name)
             named += rows.size
-            val remembered = (Categorizer.merchantKey(name)?.let { dao.merchantCategory(it) }
-                ?: Categorizer.merchantKey(id)?.let { dao.merchantCategory(it) }) ?: continue
+            val remembered = Categorizer.merchantKey(name)?.let { dao.merchantCategory(it) }
+                ?: Categorizer.merchantKey(id)?.let { dao.merchantCategory(it) }
             for (row in rows) {
                 if (row.type != TxnType.DEBIT || row.category != Categorizer.OTHER) continue
-                dao.update(row.copy(merchant = name, category = remembered))
+                val category = remembered ?: Categorizer.categorize(row.type, name, row.rawText, own ?: ownPayees().also { own = it })
+                if (category == row.category) continue
+                dao.update(row.copy(merchant = name, category = category))
                 categorized++
             }
         }

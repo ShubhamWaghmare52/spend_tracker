@@ -219,9 +219,17 @@ data class PaymentQuery(
     val to: Long,
     val category: String? = null,
     val merchant: String? = null,
+    val merchantKey: String? = null,
 ) {
-    fun matches(t: Transaction) =
-        t.timestamp in from until to && (category == null || t.category == category) && (merchant == null || t.merchant == merchant)
+    fun matches(t: Transaction): Boolean {
+        if (t.timestamp !in from until to) return false
+        if (category != null && t.category != category) return false
+        return when {
+            merchantKey != null -> Categorizer.merchantKey(t.merchant) == merchantKey
+            merchant != null -> t.merchant == merchant
+            else -> true
+        }
+    }
 
     val multiDay get() = to - from > 24 * 60 * 60 * 1000L
 }
@@ -298,6 +306,7 @@ fun TxnDetailContent(
     modifier: Modifier = Modifier,
 ) = key(txn.id) {
     var showRaw by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
     val credit = txn.type == TxnType.CREDIT
     val rawMessage = remember { BringIntoViewRequester() }
     LaunchedEffect(showRaw) { if (showRaw) rawMessage.bringIntoView() }
@@ -317,6 +326,10 @@ fun TxnDetailContent(
                     var menuOpen by remember { mutableStateOf(false) }
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More actions") }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (txn.merchant == null) "Name payee" else "Rename payee") },
+                            onClick = { menuOpen = false; renaming = true },
+                        )
                         if (txn.source != TxnSource.MANUAL) {
                             DropdownMenuItem(
                                 text = { Text("Wrong amount or payee? Report it") },
@@ -430,6 +443,54 @@ fun TxnDetailContent(
                 }
             }
         }
+    if (renaming && !LocalAppLocked.current) {
+        RenamePayeeDialog(
+            current = payeeName(txn.merchant) ?: txn.merchant.orEmpty(),
+            rawMerchant = txn.merchant,
+            onDismiss = { renaming = false },
+            onSave = { name -> actions.renamePayee(txn, name); renaming = false },
+        )
+    }
+}
+
+@Composable
+private fun RenamePayeeDialog(
+    current: String,
+    rawMerchant: String?,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf(current) }
+    val trimmed = text.trim()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (rawMerchant == null) "Name payee" else "Rename payee") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(80) },
+                    label = { Text("Payee name") },
+                    placeholder = { Text("e.g. Shree Tea Stall") },
+                    supportingText = {
+                        Text(
+                            if (rawMerchant == null) "Shown on this payment"
+                            else if (' ' in rawMerchant.trim()) "Applies to past payments to $rawMerchant"
+                            else "Applies to past and future payments to $rawMerchant",
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(trimmed) }, enabled = trimmed.isNotEmpty() && trimmed != rawMerchant?.trim()) {
+                Text("Save")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** Everything the payment detail sheet can change. */
@@ -441,6 +502,7 @@ class TxnActions(
     val removeSplits: (Transaction) -> Unit,
     val setSettled: (Split, Boolean) -> Unit,
     val addPayment: (ManualPayment) -> Unit,
+    val renamePayee: (Transaction, String) -> Unit = { _, _ -> },
     val reportWrongReading: (Transaction) -> Unit = {},
     /** Categories, most used first, for the short list in the payment details. */
     val categoryOrder: () -> List<String> = { Categorizer.all },

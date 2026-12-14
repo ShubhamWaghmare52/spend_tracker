@@ -152,4 +152,37 @@ class GooglePayTakeoutTest {
         val pairs = TakeoutNames.match(listOf(entry(100, "One", t0, last4 = "9999")), listOf(txn(100, "x@ybl", t0)), ist)
         assertEquals(0, pairs.size)
     }
+
+    @Test fun streamsZipAndReadsForParty() {
+        val sample = "<html><body><div class=\"mdl-grid\">" +
+            cell("Paid ₹299.00 for Airtel Prepaid using Bank Account XXXXXX4321<br>12 Nov 2025, 19:45:12 IST<br>") +
+            "</div></body></html>"
+        val zip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                z.putNextEntry(ZipEntry("Takeout/Google Pay/My Activity/My Activity.html")); z.write(sample.toByteArray()); z.closeEntry()
+            }
+        }.toByteArray()
+        val entries = GooglePayTakeout.read(zip.inputStream(), "takeout.zip")
+        assertEquals(1, entries.size)
+        assertEquals("Airtel Prepaid", entries.single().name)
+    }
+
+    @Test fun namesTruncatedHandlesWithoutAtSign() {
+        val t0 = at(2025, 11, 12, 10, 0)
+        val existing = listOf(
+            txn(15000, "rushikeshkumbhar.r1", t0),
+            txn(5000, "paytmqr281005050101", t0 + 60_000),
+            txn(8000, "Swiggy", t0 + 120_000),
+        )
+        val entries = listOf(
+            entry(15000, "Rushikesh Kumbhar", t0),
+            entry(5000, "Corner Bakery", t0 + 60_000),
+            entry(8000, "Swiggy Online", t0 + 120_000),
+        )
+        val plan = TakeoutNames.plan(entries, existing, emptySet(), ist)
+        assertEquals(
+            mapOf("rushikeshkumbhar.r1" to "Rushikesh Kumbhar", "paytmqr281005050101" to "Corner Bakery"),
+            plan.names,
+        )
+    }
 }

@@ -222,6 +222,7 @@ class MainActivity : FragmentActivity() {
                 }.start()
         }
         if (hasSms(this)) backfillOnce(this)
+        reparseNotificationsOnce(this)
         removeCopiesOnce(this)
         repairStatementSelfTransfersOnce(this)
         resolveTruncatedPayeesOnce(this)
@@ -852,6 +853,7 @@ class MainActivity : FragmentActivity() {
     companion object {
         private const val PREFS = "spend"
         private const val KEY_PARSER_VERSION = "parser_version"
+        private const val KEY_NOTIF_PARSER_VERSION = "notif_parser_version"
         private const val KEY_COPIES_REPAIRED = "copies_repaired"
         private const val COPIES_REPAIR = 1
         private const val KEY_STATEMENT_REPAIRED = "statement_self_repaired"
@@ -872,6 +874,9 @@ class MainActivity : FragmentActivity() {
 
         // Bump when the SMS parser improves so existing imports are re-parsed once.
         private const val PARSER_VERSION = 18
+
+        // Bump when NotificationParser improves, so stored notifications are re-read once even without SMS access.
+        private const val NOTIF_PARSER_VERSION = 1
 
         fun hasSms(context: Context) =
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
@@ -963,6 +968,20 @@ class MainActivity : FragmentActivity() {
             app.appScope.launch {
                 app.repository.resolveTruncatedPayees()
                 prefs.edit().putInt(KEY_PAYEES_RESOLVED, PAYEES_RESOLVE).apply()
+            }
+        }
+
+        /**
+         * Re-reads stored UPI app notifications once per [NOTIF_PARSER_VERSION], with or without SMS access,
+         * so a fixed notification parser also cleans up notification-only installs.
+         */
+        fun reparseNotificationsOnce(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getInt(KEY_NOTIF_PARSER_VERSION, 0) >= NOTIF_PARSER_VERSION) return
+            val app = context.spendApp
+            app.appScope.launch {
+                app.repository.reparseNotifications()
+                prefs.edit().putInt(KEY_NOTIF_PARSER_VERSION, NOTIF_PARSER_VERSION).apply()
             }
         }
 

@@ -480,6 +480,8 @@ class TransactionRepository(private val dao: TransactionDao) {
                 row.source == TxnSource.SMS -> SmsParser.parse(row.sourceApp, row.rawText, row.timestamp)
                     ?.takeIf { it.type == row.type && it.amountPaise == row.amountPaise }?.merchant
                 row.source == TxnSource.STATEMENT -> statementPayeeFromRaw(row)
+                row.source == TxnSource.NOTIFICATION -> NotificationParser.parseText(row.sourceApp, row.rawText, row.timestamp)
+                    ?.takeIf { it.type == row.type && it.amountPaise == row.amountPaise }?.merchant
                 else -> null
             }
             val pair = Deduper.payeePair(rawPayee, merchant)

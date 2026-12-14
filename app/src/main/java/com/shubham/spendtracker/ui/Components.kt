@@ -1,5 +1,8 @@
 package com.shubham.spendtracker.ui
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import com.shubham.spendtracker.parser.sourceLabel
 import androidx.compose.runtime.key
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -78,6 +81,7 @@ fun CategoryAvatar(category: String, size: Dp = 42.dp) {
     Box(
         Modifier
             .size(size)
+            .clearAndSetSemantics {}
             .background(categoryColor(category).copy(alpha = 0.18f), RoundedCornerShape(size * 0.32f)),
         contentAlignment = Alignment.Center,
     ) {
@@ -97,7 +101,7 @@ fun MerchantAvatar(merchant: String?, category: String, size: Dp = 42.dp, modifi
         return
     }
     val badge = size * 0.46f
-    Box(modifier.size(size + badge * 0.25f)) {
+    Box(modifier.size(size + badge * 0.25f).clearAndSetSemantics {}) {
         Box(
             Modifier
                 .size(size)
@@ -143,6 +147,7 @@ fun TxnRow(t: Transaction, onClick: () -> Unit, showDay: Boolean = false, select
             .fillMaxWidth()
             .then(if (selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
             .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) { if (selected) this.selected = true }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

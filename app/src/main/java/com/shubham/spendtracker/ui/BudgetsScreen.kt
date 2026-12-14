@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.shubham.spendtracker.data.Budgets
@@ -100,7 +101,7 @@ fun BudgetsScreen(
         if (budgeted.isEmpty()) {
             item(key = "empty") {
                 Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("🎯", style = MaterialTheme.typography.displaySmall)
+                    Text("🎯", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.displaySmall)
                     Spacer(Modifier.height(8.dp))
                     Text("No budgets yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(

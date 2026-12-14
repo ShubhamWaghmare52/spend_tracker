@@ -58,6 +58,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -243,12 +244,17 @@ fun TransactionsScreen(
                     Modifier.fillMaxWidth().padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("🔍", style = MaterialTheme.typography.displaySmall)
+                    Text("🔍", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.displaySmall)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        if (txns.isEmpty()) "No payments tracked yet. They'll appear here as soon as your bank sends an alert."
-                        else if (query.isBlank() && filter == ALL && dateFilter != DateFilter.AllTime) "No payments in ${dateFilter.label()}."
-                        else "Nothing matches your search.",
+                        when {
+                            txns.isEmpty() -> "No payments tracked yet. They'll appear here as soon as your bank sends an alert."
+                            query.isBlank() && filter == ALL && accountFilter == null && dateFilter != DateFilter.AllTime ->
+                                "No payments in ${dateFilter.label()}."
+                            query.isBlank() && (filter != ALL || accountFilter != null) ->
+                                "No payments match the active filters."
+                            else -> "Nothing matches your search."
+                        },
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -382,7 +388,7 @@ fun TransactionsScreen(
 }
 
 private val DateMenuWidth = 200.dp
-private val TwoPaneMinWidth = 640.dp
+internal val TwoPaneMinWidth = 640.dp
 
 /**
  * ‹ November 2026 › with a menu on the label: All time, This month, Last month or a custom range.

@@ -871,7 +871,7 @@ class MainActivity : FragmentActivity() {
         private const val TAB_BUDGETS = 3
 
         // Bump when the SMS parser improves so existing imports are re-parsed once.
-        private const val PARSER_VERSION = 17
+        private const val PARSER_VERSION = 18
 
         fun hasSms(context: Context) =
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED

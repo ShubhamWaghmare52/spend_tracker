@@ -187,6 +187,13 @@ class SmsParserTest {
 }
 
 class NotificationParserTest {
+    @Test fun rewardPromotionsAreNotPayments() {
+        val bhim = "in.org.npci.upiapp"
+        assertNull(NotificationParser.parse(bhim, "Earn Rewards on UPI Payment!", "Pay via UPI using your credit card and earn 5 POPcoins on every ₹100 spent!", 1L))
+        assertNull(NotificationParser.parse(bhim, "Get 2 coins", "Earned on your last ₹100 spent", 1L))
+        assertNotNull(NotificationParser.parse(bhim, "Paid ₹100 to Swiggy", null, 1L))
+    }
+
     private val gpay = "com.google.android.apps.nbu.paisa.user"
 
     @Test fun gpayPaid() {

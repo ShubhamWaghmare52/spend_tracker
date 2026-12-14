@@ -21,7 +21,7 @@ object NotificationParser {
     )
 
     private val ignore = Regex(
-        """\b(request(?:ed|s)?|reminder|offer|cashback|reward|scratch|failed|declined|pending|due|""" +
+        """\b(request(?:ed|s)?|reminder|offers?|cashback|rewards?|coins?|earn(?:ed|s)?|on every|scratch|failed|declined|pending|due|""" +
             """recharge now|expir\w*|win|bill is|autopay set|collect|upcoming|scheduled)\b""",
         RegexOption.IGNORE_CASE,
     )

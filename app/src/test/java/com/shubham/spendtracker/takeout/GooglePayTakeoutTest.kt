@@ -271,4 +271,12 @@ class GooglePayTakeoutTest {
         }.toByteArray()
         assertEquals(listOf("Chai Point"), GooglePayTakeout.read(csvOnly, "takeout.zip").map { it.name })
     }
+
+    @Test fun csvKeepsRealNamesThatContainGenericWordsAndProductWordsNeedWholeMatches() {
+        val csv = "Time,Description,Product,Amount\n" +
+            "2025-11-12T19:45:12Z,Airtel Payments Bank,Google Pay,₹99.00\n" +
+            "2025-11-13T10:00:00Z,Wifi Router,Wifi Pay,₹500.00\n"
+        val entries = GooglePayTakeout.parse(csv, "transactions.csv")!!
+        assertEquals(listOf("Airtel Payments Bank", "Wifi Router"), entries.map { it.name })
+    }
 }

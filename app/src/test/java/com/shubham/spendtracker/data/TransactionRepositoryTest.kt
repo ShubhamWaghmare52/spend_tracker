@@ -425,4 +425,11 @@ class TransactionRepositoryTest {
         repo.learnPayeeNamesFromHistory()
         assertEquals(emptyList<MerchantAlias>(), db.transactions().merchantAliases())
     }
+
+    @Test fun sortingAPayeeRenamesItsSpellingVariantsToo() = runBlocking {
+        val a = repo.ingest(parsed(3000, merchant = "SHREE-TEA", ts = 1_000L, sourceApp = "JD-BOBSMS-S"))!!
+        repo.ingest(parsed(4000, merchant = "Shree Tea", ts = 2_000_000L, sourceApp = "JD-BOBSMS-S"))
+        repo.sortPayee(a, "Food", "Shree Tea Stall")
+        assertEquals(listOf("Shree Tea Stall", "Shree Tea Stall"), repo.allOnce().sortedBy { it.timestamp }.map { it.merchant })
+    }
 }

@@ -106,8 +106,11 @@ interface TransactionDao {
     @Query("SELECT DISTINCT sourceApp, accountLast4 FROM transactions WHERE accountLast4 IS NOT NULL")
     suspend fun accountSources(): List<AccountSource>
 
-    @Query("UPDATE transactions SET accountLast4 = COALESCE(accountLast4, :accountLast4), upiRef = COALESCE(upiRef, :upiRef) WHERE id = :id")
-    suspend fun enrichDetails(id: Long, accountLast4: String?, upiRef: String?)
+    @Query(
+        "UPDATE transactions SET accountLast4 = COALESCE(accountLast4, :accountLast4), upiRef = COALESCE(upiRef, :upiRef), " +
+            "merchant = COALESCE(NULLIF(merchant, ''), :merchant) WHERE id = :id",
+    )
+    suspend fun enrichDetails(id: Long, accountLast4: String?, upiRef: String?, merchant: String? = null)
 
     @Query("SELECT category FROM merchant_categories WHERE merchantKey = :key")
     suspend fun merchantCategory(key: String): String?

@@ -612,8 +612,11 @@ class TransactionRepository(private val dao: TransactionDao) {
         backUpRemoved: suspend (List<Transaction>) -> Unit = {},
     ): StatementImport.Plan = ingestLock.withLock {
         val plan = StatementImport.plan(statement, dao.all())
+        val known = knownPayeeIds(dao.all())
         for (e in plan.enrich) {
-            dao.enrichDetails(e.id, e.accountLast4, e.upiRef)
+            // A cut-off UPI ID on the statement becomes the full ID, or the name a UPI app gave it.
+            val payee = e.merchant?.let { p -> (TruncatedPayee.expand(p, known) ?: p).let { full -> dao.payeeName(full.trim().lowercase()) ?: full } }
+            dao.enrichDetails(e.id, e.accountLast4, e.upiRef, payee)
             linkSelfTransfer(e.upiRef)
         }
         for (row in plan.add) {
@@ -675,12 +678,16 @@ class TransactionRepository(private val dao: TransactionDao) {
      */
     suspend fun resolveTruncatedPayees(): Int = ingestLock.withLock { resolveTruncatedPayeesLocked() }
 
-    private suspend fun resolveTruncatedPayeesLocked(): Int {
-        val all = dao.all()
-        val known = (dao.payeeNames().map { it.vpa } +
+    /** The full UPI IDs the app already knows: ones a UPI app or SMS gave, and ones it learned names for. */
+    private suspend fun knownPayeeIds(all: List<Transaction>): Set<String> =
+        (dao.payeeNames().map { it.vpa } +
             all.filter { it.source != TxnSource.STATEMENT }.mapNotNull { t -> t.merchant?.takeIf { '@' in it } })
             .map { it.trim().lowercase() }
             .toSet()
+
+    private suspend fun resolveTruncatedPayeesLocked(): Int {
+        val all = dao.all()
+        val known = knownPayeeIds(all)
         if (known.isEmpty()) return 0
         var changed = 0
         var own: List<String>? = null

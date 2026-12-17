@@ -38,6 +38,14 @@ class CategorizerSortTest {
         listOf("rahul.sharma@okaxis", "upiswiggy@icici", "yogabar876531.rzp@rxairtel", "SWIGGY", null).forEach { assertFalse(it.toString(), isAnonymousShop(it)) }
     }
 
+    @Test fun runTogetherUpiIdsStillGetTheirCategory() {
+        assertEquals("Fuel", cat("policepetrolpumpkol"))
+        assertEquals("Fuel", cat("shivpetrolpump@ybl"))
+        assertEquals("Groceries", cat("dmartavenuesupermart.27186167@hdfcbank"))
+        // Short keywords inside someone's ID mean nothing.
+        assertEquals("Other", cat("gpay-12201120626@okbizaxis"))
+    }
+
     @Test fun commonSmallShopsGetACategory() {
         assertEquals("Food", cat("M S SHEETAL FOODS"))
         assertEquals("Food", cat("M S THE OVEN"))

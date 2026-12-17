@@ -98,6 +98,19 @@ class StatementImportTest {
         assertEquals("987654321012", plan.enrich.single().upiRef)
     }
 
+    @Test fun aBlankPayeeOnARecordedCreditTakesTheNameTheStatementGives() {
+        val credit = recorded(300000, at(nov1, 9), TxnType.CREDIT, ref = "123456789012", sender = "JX-BOBSMS-S", last4 = null)
+        val plan = StatementImport.plan(
+            statement(line(300000, ref = "123456789012", type = TxnType.CREDIT, narration = "UPI-RAVI KULKARNI-ravi.k@okaxis-OKAX0-123456789012-UPI")),
+            listOf(credit), zone,
+        )
+        assertTrue(plan.add.isEmpty())
+        assertEquals("RAVI KULKARNI", plan.enrich.single().merchant)
+        // A payment that already has a payee keeps it.
+        val named = credit.copy(merchant = "Ravi K")
+        assertTrue(StatementImport.plan(statement(line(300000, ref = "123456789012", type = TxnType.CREDIT, narration = "UPI-RAVI KULKARNI-ravi.k@okaxis-OKAX0-123456789012-UPI")), listOf(named), zone).enrich.all { it.merchant == null })
+    }
+
     @Test fun conflictingUpiRefsDoNotMatchAcrossAdjacentDays() {
         val nov30 = LocalDate.of(2026, 11, 30)
         val dec1 = LocalDate.of(2026, 12, 1)

@@ -18,8 +18,11 @@ object StatementImport {
     /** A line to add, with the category the narration settles (cash, interest, own transfers), if any. */
     data class NewRow(val parsed: ParsedTxn, val category: String?)
 
-    /** An existing payment missing its account or UPI ref that the matching statement line fills in. */
-    data class Enrichment(val id: Long, val accountLast4: String?, val upiRef: String?)
+    /**
+     * An existing payment missing its account, UPI ref or payee that the matching statement line fills in.
+     * Bank credit SMS don't name the sender; the statement does.
+     */
+    data class Enrichment(val id: Long, val accountLast4: String?, val upiRef: String?, val merchant: String? = null)
 
     /** [bank]: the statement's bank, or the one its already-recorded payments are from when the file didn't say. */
     data class Plan(
@@ -81,7 +84,8 @@ object StatementImport {
                 if (hit == null) return@forEachIndexed
                 val newLast4 = if (hit.accountLast4 == null) filed.last4 else null
                 val newRef = if (hit.upiRef == null) readings[i].upiRef else null
-                if (newLast4 != null || newRef != null) add(Enrichment(hit.id, newLast4, newRef))
+                val newMerchant = if (hit.merchant.isNullOrBlank()) readings[i].payee?.takeIf { it.isNotBlank() } else null
+                if (newLast4 != null || newRef != null || newMerchant != null) add(Enrichment(hit.id, newLast4, newRef, newMerchant))
             }
         }
 

@@ -170,6 +170,20 @@ class TransactionRepositoryTest {
         assertEquals("987654321012", updated.upiRef)
     }
 
+    @Test fun importingAStatementNamesBlankCreditsAndExpandsCutOffIds() = runBlocking {
+        // The full ID is known from an earlier payment, so the statement's cut-off one expands to it.
+        repo.ingest(parsed(1000, TxnType.DEBIT, merchant = "vijaywaghmare2002-1@okaxis", ts = 500_000L, upiRef = "999999999999"))
+        val credit = repo.ingest(
+            parsed(300000, TxnType.CREDIT, merchant = null, last4 = null, upiRef = "123456789012", ts = 1_000_000L, sourceApp = "JX-BOBSMS-S"),
+        )!!
+        val statement = BankStatement(
+            bank = "Bank of Baroda", last4 = "1319", holder = null,
+            lines = listOf(StatementLine(LocalDate.of(2026, 1, 12), "UPI/123456789012/09:33:17/UPI/vijaywaghmare2002-1", "123456789012", 300000, TxnType.CREDIT, null)),
+        )
+        repo.importStatement(statement)
+        assertEquals("vijaywaghmare2002-1@okaxis", repo.allOnce().single { it.id == credit.id }.merchant)
+    }
+
     @Test fun backupImportLinksSelfTransfers() = runBlocking {
         val debit = Transaction(
             amountPaise = 50000, type = TxnType.DEBIT, merchant = "me@okaxis", accountLast4 = "1111",

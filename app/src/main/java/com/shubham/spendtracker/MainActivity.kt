@@ -872,7 +872,7 @@ class MainActivity : FragmentActivity() {
         private const val KEY_STATEMENT_REPAIRED = "statement_self_repaired"
         private const val STATEMENT_REPAIR = 1
         private const val KEY_OTHER_RECHECKED = "other_rechecked"
-        private const val OTHER_RECHECK = 1
+        private const val OTHER_RECHECK = 2
         private const val KEY_HANDLES_LINKED = "payee_handles_linked"
         private const val HANDLES_LINK = 1
         private const val KEY_WALLET_TOPUPS = "wallet_topups_marked"

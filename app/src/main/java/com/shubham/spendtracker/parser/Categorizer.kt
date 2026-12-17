@@ -25,7 +25,7 @@ object Categorizer {
             "ekart", "instakart", "xpressbees", "delhivery", "reliance retail", "trends", "furniture"),
         "Travel" to listOf("uber", "ola", "rapido", "irctc", "redbus", "makemytrip", "goibibo", "indigo", "air india",
             "metro", "punemetro", "cleartrip", "ixigo", "fastag", "yatra", "railway", "airport"),
-        "Fuel" to listOf("petrol", "fuel", "hpcl", "bpcl", "indian oil", "iocl", "shell", "nayara"),
+        "Fuel" to listOf("petrol", "petrolpump", "fuel", "hpcl", "bpcl", "indian oil", "iocl", "shell", "nayara"),
         "Bills & Recharge" to listOf("airtel", "jio", "vodafone", "vi prepaid", "vil.payu", "bsnl", "electricity", "mseb", "mahadiscom",
             "bescom", "tata power", "adani", "gas", "broadband", "act fibernet", "recharge", "dth", "tatasky", "bill", "resident.uidai", "myjio", "jiobusiness", "annual fee", "dcchg"),
         "Entertainment" to listOf("netflix", "hotstar", "prime video", "spotify", "bookmyshow", "pvr", "inox",
@@ -119,8 +119,13 @@ object Categorizer {
     /** Category from merchant/remark keywords alone, or null when nothing matches. */
     fun ruleCategory(text: String?): String? {
         val haystack = text?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
-        return rules.firstOrNull { (_, keys) -> keys.any { keyMatches(it, haystack) } }?.first
+        rules.firstOrNull { (_, keys) -> keys.any { keyMatches(it, haystack) } }?.let { return it.first }
+        // A UPI ID runs words together ("policepetrolpumpkol"): a long keyword inside one counts, a short one could be anything.
+        if (' ' in haystack) return null
+        return rules.firstOrNull { (_, keys) -> keys.any { it.length >= GLUED_MIN_KEY && ' ' !in it && it in haystack } }?.first
     }
+
+    private const val GLUED_MIN_KEY = 8
 
     // Short keys must be whole words ("chai" must not match "CHAITANYA"); longer ones may prefix ("olacabs").
     private fun keyMatches(key: String, haystack: String): Boolean {

@@ -227,6 +227,7 @@ class MainActivity : FragmentActivity() {
         repairStatementSelfTransfersOnce(this)
         markWalletTopUpsOnce(this)
         linkPayeeHandlesOnce(this)
+        recategoriseOtherOnce(this)
         resolveTruncatedPayeesOnce(this)
         removeStatementCopiesOnce(this)
 
@@ -870,6 +871,8 @@ class MainActivity : FragmentActivity() {
         private const val COPIES_REPAIR = 1
         private const val KEY_STATEMENT_REPAIRED = "statement_self_repaired"
         private const val STATEMENT_REPAIR = 1
+        private const val KEY_OTHER_RECHECKED = "other_rechecked"
+        private const val OTHER_RECHECK = 1
         private const val KEY_HANDLES_LINKED = "payee_handles_linked"
         private const val HANDLES_LINK = 1
         private const val KEY_WALLET_TOPUPS = "wallet_topups_marked"
@@ -947,6 +950,18 @@ class MainActivity : FragmentActivity() {
                         ).show()
                     }
                 }
+            }
+        }
+
+        /** Once per [OTHER_RECHECK]: payments left in "Other" are filed again by the current category rules. */
+        fun recategoriseOtherOnce(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getInt(KEY_OTHER_RECHECKED, 0) >= OTHER_RECHECK) return
+            val app = context.spendApp
+            app.appScope.launch {
+                val changed = app.repository.recategoriseOther()
+                prefs.edit().putInt(KEY_OTHER_RECHECKED, OTHER_RECHECK).apply()
+                if (changed > 0) com.shubham.spendtracker.widget.SpendWidget.refresh(context)
             }
         }
 

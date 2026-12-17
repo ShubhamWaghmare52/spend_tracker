@@ -280,6 +280,24 @@ class TransactionRepository(private val dao: TransactionDao) {
     }
 
     /**
+     * Files debits still in "Other" that the current rules now recognise (after the rules learned new shops).
+     * "Other" is never a choice the user makes, so nothing they picked is touched. Returns how many moved.
+     */
+    suspend fun recategoriseOther(): Int = ingestLock.withLock {
+        val own = ownPayees()
+        var changed = 0
+        for (row in dao.inCategory(Categorizer.OTHER)) {
+            if (row.type != TxnType.DEBIT) continue
+            val now = Categorizer.categorize(row.type, row.merchant, row.rawText, own)
+            if (now != Categorizer.OTHER) {
+                dao.update(row.copy(category = now))
+                changed++
+            }
+        }
+        changed
+    }
+
+    /**
      * Marks money the user loaded into their own UPI wallet as [Categorizer.SELF]: the bank debit to the wallet's
      * top-up payee (once shown as Shopping) and the wallet's "balance added" credit (once shown as Income).
      * Leaves rows alone that carry the user's note, tags or splits, and debits whose merchant the user

@@ -47,21 +47,45 @@ import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.parser.Categorizer
 import com.shubham.spendtracker.parser.TxnType
 
-private data class MerchantGroup(val key: String, val merchant: String?, val txns: List<Transaction>) {
+private data class MerchantGroup(
+    val key: String,
+    val merchant: String?,
+    val txns: List<Transaction>,
+    /** For the bundle of unnamed QR-code shops: the shops it stands for. */
+    val members: List<MerchantGroup>? = null,
+) {
     val total = txns.sumOf { it.amountPaise }
 
     /** The middle amount paid, e.g. ₹20 for a tea stall. */
     val usual = txns.map { it.amountPaise }.sorted()[txns.size / 2]
 }
 
-private fun uncategorised(txns: List<Transaction>) =
-    txns.filter { it.type == TxnType.DEBIT && it.category == Categorizer.OTHER }
-        .groupBy { Categorizer.merchantKey(it.merchant) ?: it.merchant.orEmpty() }
+private const val QR_BUNDLE = "__qr_shops__"
+
+/** QR shops with no name are bundled into one card once there are this many: sorting them one by one is a chore. */
+private const val MIN_QR_BUNDLE = 3
+
+private const val MAX_BUNDLED_PAYMENTS = 3
+
+private fun uncategorised(txns: List<Transaction>): List<MerchantGroup> {
+    val unsorted = txns.filter { it.type == TxnType.DEBIT && it.category == Categorizer.OTHER }
+    // One payee often arrives under several spellings (cut short by the bank, or as a gateway shop ID).
+    val keyOf = { t: Transaction -> Categorizer.payeeKey(t.merchant) ?: t.merchant.orEmpty() }
+    val canonical = Categorizer.clusterKeys(unsorted.map(keyOf))
+    val groups = unsorted
+        .groupBy { canonical.getValue(keyOf(it)) }
         .map { (key, list) ->
-            val displayMerchant = list.maxBy { it.timestamp }.merchant
-            MerchantGroup(key, displayMerchant, list)
+            // The fullest spelling names the group: the longest name, not a UPI ID.
+            val shown = list.map { it.merchant }.filterNotNull().maxByOrNull { m -> (if ('@' in m) 0 else 1_000) + m.length }
+            MerchantGroup(key, shown, list)
         }
-        .sortedByDescending { it.total }
+    // A shop paid often is worth sorting on its own; only the occasional ones go in the bundle.
+    val (qr, named) = groups.partition { Categorizer.isAnonymousShop(it.merchant) && it.txns.size <= MAX_BUNDLED_PAYMENTS }
+    val bundle = qr.takeIf { it.size >= MIN_QR_BUNDLE }?.let { shops ->
+        MerchantGroup(QR_BUNDLE, null, shops.flatMap { it.txns }, members = shops)
+    }
+    return ((if (bundle != null) named else groups) + listOfNotNull(bundle)).sortedByDescending { it.total }
+}
 
 /** Spending still in "Other", for the Overview's "Sort" shortcut. */
 fun uncategorisedCount(txns: List<Transaction>) = txns.count { it.type == TxnType.DEBIT && it.category == Categorizer.OTHER }
@@ -80,10 +104,12 @@ fun SortScreen(txns: List<Transaction>, onSort: (Transaction, String, String?) -
     val choices = remember { Categorizer.all - listOf(Categorizer.OTHER, Categorizer.INCOME) }
     var picking by remember { mutableStateOf<String?>(null) }
     fun sort(g: MerchantGroup, cat: String, name: String? = null) {
-        // A merchant group with a usable key updates all its debits in one go (and takes the name given);
+        g.members?.let { shops -> shops.forEach { sort(it, cat) }; return }
+        // Each spelling of the payee with a usable key updates all its debits in one go (and takes the name given);
         // unnamed ones go one by one.
-        if (Categorizer.merchantKey(g.merchant) != null) onSort(g.txns.first(), cat, name)
-        else g.txns.forEach { onSort(it, cat, null) }
+        g.txns.groupBy { Categorizer.merchantKey(it.merchant) }.forEach { (key, list) ->
+            if (key != null) onSort(list.first(), cat, name) else list.forEach { onSort(it, cat, null) }
+        }
     }
     // People are usually transfers: that's the one suggestion worth a single tap.
     val suggested = groups.filter { Categorizer.looksLikePerson(it.merchant) }
@@ -104,7 +130,7 @@ fun SortScreen(txns: List<Transaction>, onSort: (Transaction, String, String?) -
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "${formatRupeesShort(remaining)} left · ${groups.size} merchants",
+                        "${formatRupeesShort(remaining)} left · ${groups.sumOf { it.members?.size ?: 1 }} merchants",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -144,6 +170,7 @@ fun SortScreen(txns: List<Transaction>, onSort: (Transaction, String, String?) -
 
         items(groups, key = { it.key }) { g ->
             val person = Categorizer.looksLikePerson(g.merchant)
+            val shops = g.members?.size
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -155,14 +182,20 @@ fun SortScreen(txns: List<Transaction>, onSort: (Transaction, String, String?) -
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                payeeName(g.merchant) ?: "No merchant name",
+                                if (shops != null) "Small shops with no name" else payeeName(g.merchant) ?: "No merchant name",
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             // The raw UPI ID and the usual amount help tell which shop a QR code was.
                             // Only IDs: a name like "CHAINANI AGRO PRIVATE LIMITED" would just repeat the title.
-                            if (g.merchant != null && ' ' !in g.merchant.trim() && payeeName(g.merchant) != g.merchant) {
+                            if (shops != null) {
+                                Text(
+                                    "$shops QR-code shops, like tea stalls and street vendors",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else if (g.merchant != null && ' ' !in g.merchant.trim() && payeeName(g.merchant) != g.merchant) {
                                 Text(
                                     g.merchant,
                                     style = MaterialTheme.typography.bodySmall,
@@ -203,12 +236,17 @@ fun SortScreen(txns: List<Transaction>, onSort: (Transaction, String, String?) -
     if (LocalAppLocked.current) return
     groups.find { it.key == picking }?.let { g ->
         var name by remember(g.key) { mutableStateOf("") }
-        val canName = Categorizer.merchantKey(g.merchant) != null
+        val canName = g.members == null && Categorizer.merchantKey(g.merchant) != null
         ModalBottomSheet(onDismissRequest = { picking = null }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
             Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
-                Text(payeeName(g.merchant) ?: "No merchant name", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (g.merchant != null) "Every payment to them, now and in future" else "These ${g.txns.size} payments",
+                    if (g.members != null) "Small shops with no name" else payeeName(g.merchant) ?: "No merchant name",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (g.members != null) "All ${g.members.size} shops, ${g.txns.size} payments, now and in future"
+                    else if (g.merchant != null) "Every payment to them, now and in future" else "These ${g.txns.size} payments",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (canName) {

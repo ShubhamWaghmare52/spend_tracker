@@ -128,6 +128,20 @@ class TransactionRepositoryTest {
         assertEquals(listOf("Pranav Amar Bhosale", "Pranav Amar Bhosale"), repo.allOnce().sortedBy { it.timestamp }.map { it.merchant })
     }
 
+    @Test fun recheckFilesOldOtherPaymentsTheRulesNowKnow() = runBlocking {
+        fun row(merchant: String, ts: Long, type: TxnType = TxnType.DEBIT, category: String = Categorizer.OTHER) = Transaction(
+            amountPaise = 28000, type = type, merchant = merchant, accountLast4 = null, source = TxnSource.SMS, sourceApp = "AD-BOBSMS-S",
+            timestamp = ts, upiRef = null, category = category, rawText = "debited",
+        )
+        db.transactions().insert(row("M S SHEETAL FOODS", 1_000L))
+        db.transactions().insert(row("Unknown Shop Xyz", 2_000L))
+        db.transactions().insert(row("M S SHEETAL FOODS", 3_000L, category = "Business"))
+
+        assertEquals(1, repo.recategoriseOther())
+        assertEquals(0, repo.recategoriseOther())
+        assertEquals(listOf("Food", Categorizer.OTHER, "Business"), repo.allOnce().sortedBy { it.timestamp }.map { it.category })
+    }
+
     @Test fun splitCanExcludePayer() = runBlocking {
         val txn = repo.ingest(parsed(90000, TxnType.DEBIT, "Dinner"))!!
         repo.split(txn, listOf("Rahul", "Amit"), includeSelf = false)

@@ -15,18 +15,19 @@ object Categorizer {
         "Food" to listOf("swiggy", "upiswiggy", "zomato", "eatsure", "eatclub", "domino", "pizza", "mcdonald", "kfc", "burger", "starbucks",
             "cafe", "restaurant", "hotel", "chai", "bakery", "bekery", "dhaba", "biryani", "briya", "breakfast", "lunch", "dinner", "snacks",
             "coffee", "haldiram", "tea", "latte", "icecream", "ice cream", "sweet",
+            "foods", "food", "oven", "pannakotta", "pannacotta", "yogabar", "thali", "juice", "sandwich",
             "pohe", "momos", "chicken", "chiken", "bhelpuri", "bhellpuri", "wadewale", "misal", "vadapav", "foodmood", "avenuefood"),
         "Groceries" to listOf("blinkit", "zepto", "instamart", "bigbasket", "dmart", "pinedmart", "innovdmart", "jiomart", "grofers", "kirana",
             "reliance fresh", "more retail", "nature", "milk", "dairy", "vegetable", "dudh",
             "supermart", "star bazaar", "starbazaar", "amazonpaygrocery"),
         "Shopping" to listOf("amazon", "flipkart", "myntra", "ajio", "meesho", "nykaa", "tata cliq", "croma",
             "reliance digital", "relianceretail", "decathlon", "ikea", "lifestyle", "landmarkmaxretail", "westside", "zara", "h&m", "zudio", "mrdiy", "mr diy",
-            "ekart", "instakart", "xpressbees", "delhivery"),
+            "ekart", "instakart", "xpressbees", "delhivery", "reliance retail", "trends", "furniture"),
         "Travel" to listOf("uber", "ola", "rapido", "irctc", "redbus", "makemytrip", "goibibo", "indigo", "air india",
             "metro", "punemetro", "cleartrip", "ixigo", "fastag", "yatra", "railway", "airport"),
         "Fuel" to listOf("petrol", "fuel", "hpcl", "bpcl", "indian oil", "iocl", "shell", "nayara"),
         "Bills & Recharge" to listOf("airtel", "jio", "vodafone", "vi prepaid", "vil.payu", "bsnl", "electricity", "mseb", "mahadiscom",
-            "bescom", "tata power", "adani", "gas", "broadband", "act fibernet", "recharge", "dth", "tatasky", "bill", "resident.uidai"),
+            "bescom", "tata power", "adani", "gas", "broadband", "act fibernet", "recharge", "dth", "tatasky", "bill", "resident.uidai", "myjio", "jiobusiness", "annual fee", "dcchg"),
         "Entertainment" to listOf("netflix", "hotstar", "prime video", "spotify", "bookmyshow", "pvr", "inox",
             "youtube", "sonyliv", "zee5", "steam", "playstation", "district"),
         // Software and AI plans; streaming stays under Entertainment above.
@@ -202,6 +203,49 @@ object Categorizer {
         val at = m.indexOf('@')
         if (at <= 0 || at == m.lastIndex || '*' in m || ' ' in m) return null
         return m.substring(0, at).replace(Regex("""-\d+$"""), "") to m.substring(at + 1)
+    }
+
+    // Payment gateways issue shop IDs as "<shop><number>.<gateway>@bank": the shop's name is the part before the number.
+    private val gatewayShop = Regex("""^([a-z][a-z0-9]*?)\d*\.(?:rzp|razorpay|payu|eazypay|bd|billdesk|cf|cashfree|ccavenue|bpay)$""")
+
+    // QR-code IDs that name no shop: phone-number-like or terminal numbers issued by a payment app or POS machine.
+    private val anonymousShopLocal = Regex(
+        """^(?:q\d{4,}|gpay-\d+|paytmqr[a-z0-9]+|paytm\.s[a-z0-9]{4,}|vyapar\.\d+|bharatpe\.[a-z0-9]+|getepay\.[a-z0-9]+|""" +
+            """mswipe\.\d+|mab\.\d+|ezetap\.\d+|pinelabs\.\d+|boim-\d+|sbipmopad\.[a-z0-9.-]+)$""",
+    )
+
+    /** Whether [merchant] is a shop's QR-code UPI ID that says nothing about the shop ("q123456789@ybl"). */
+    fun isAnonymousShop(merchant: String?): Boolean {
+        val m = merchant?.trim()?.lowercase() ?: return false
+        if (' ' in m) return false
+        // Bank statements print these IDs without the "@bank" part.
+        val at = m.indexOf('@')
+        return anonymousShopLocal.matches(if (at > 0) m.substring(0, at) else m)
+    }
+
+    /**
+     * What identifies one payee for sorting: like [merchantKey], but a gateway shop ID ("yogabar876531.rzp@rxairtel")
+     * is keyed by its shop name, so it joins the same shop's other spellings.
+     */
+    fun payeeKey(merchant: String?): String? {
+        val m = merchant?.trim()?.lowercase()
+        val shop = m?.takeIf { '@' in it && ' ' !in it }?.substringBefore('@')?.let { gatewayShop.matchEntire(it)?.groupValues?.get(1) }
+        return merchantKey(shop ?: merchant)
+    }
+
+    /** Banks cut long names short, so a key this long that starts another is the same payee, cut off. */
+    private const val MIN_CUT_OFF_KEY = 7
+
+    /**
+     * Maps each payee key to the one it stands for: a key that is the start of a longer one is that payee cut short
+     * ("msankit" and "msankitsajwanmin" are "msankitsajwanministri…"). Keys that start no other stay as they are.
+     */
+    fun clusterKeys(keys: Collection<String>): Map<String, String> {
+        val sorted = keys.distinct().sortedByDescending { it.length }
+        return keys.distinct().associateWith { key ->
+            if (key.length < MIN_CUT_OFF_KEY || '@' in key) key
+            else sorted.firstOrNull { it.length > key.length && '@' !in it && it.startsWith(key) } ?: key
+        }
     }
 
     /** Key used to remember a user's category choice for a merchant. */

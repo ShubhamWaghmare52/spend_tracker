@@ -344,6 +344,11 @@ class MainActivity : FragmentActivity() {
                 val backupReminder = com.shubham.spendtracker.data.BackupReminder.due(
                     backupState ?: AutoBackup.State(), txns.size, backupPutOff ?: 0L, System.currentTimeMillis(),
                 )
+                val dismissedSplits by com.shubham.spendtracker.data.DismissedSplitSuggestions.ids(context).collectAsStateWithLifecycle()
+                val splitsNow by app.repository.splits.collectAsStateWithLifecycle(emptyList())
+                val splitSuggestion = remember(txns, splitsNow, dismissedSplits) {
+                    com.shubham.spendtracker.data.SplitSuggestions.find(txns, splitsNow, System.currentTimeMillis(), dismissedSplits.orEmpty()).firstOrNull()
+                }
                 val statementDue = hasBank && statementState?.let { com.shubham.spendtracker.statement.StatementReminder.due(it, overview.today) } == true
                 val setCategory: (Transaction, String) -> Unit = { t, c -> app.appScope.launch { app.repository.setCategory(t, c) } }
                 val splits by app.repository.splits.collectAsStateWithLifecycle(emptyList())
@@ -606,6 +611,16 @@ class MainActivity : FragmentActivity() {
                                 statementDue = statementDue,
                                 onImportStatement = launchStatementPicker,
                                 onPutOffStatement = { com.shubham.spendtracker.statement.StatementReminder.putOff(context) },
+                                splitSuggestion = splitSuggestion,
+                                onAcceptSplit = { s ->
+                                    app.appScope.launch {
+                                        app.repository.addPaidBackShares(
+                                            s.payment,
+                                            s.payers.map { Triple(com.shubham.spendtracker.ui.payeeName(it.credit.merchant) ?: it.credit.merchant.orEmpty(), it.credit.amountPaise, it.credit.timestamp) },
+                                        )
+                                    }
+                                },
+                                onDismissSplit = { s -> com.shubham.spendtracker.data.DismissedSplitSuggestions.dismiss(context, s.payment.id) },
                                 backupReminder = backupReminder,
                                 onFixBackup = {
                                     if (backupReminder == com.shubham.spendtracker.data.BackupReminder.Kind.STALE) AutoBackup.backUpSoon(context)

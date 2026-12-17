@@ -102,6 +102,17 @@ class TransactionRepository(private val dao: TransactionDao) {
         dao.insertSplits(names.map { Split(txnId = txn.id, person = it, sharePaise = share, settledAt = paidBack[it.lowercase()]) })
     }
 
+    /**
+     * Records the friends who already paid their share of [txn] (see [SplitSuggestions]): each is a split share
+     * for the amount they sent, settled when they sent it. The user's own share is what's left.
+     */
+    suspend fun addPaidBackShares(txn: Transaction, shares: List<Triple<String, Long, Long>>) = ingestLock.withLock {
+        if (dao.splitsFor(txn.id).isNotEmpty()) return@withLock
+        dao.insertSplits(
+            shares.map { (person, paise, paidAt) -> Split(txnId = txn.id, person = person, sharePaise = paise, settledAt = paidAt) },
+        )
+    }
+
     suspend fun removeSplits(txn: Transaction) = dao.deleteSplitsFor(txn.id)
 
     suspend fun setSettled(split: Split, settled: Boolean) =

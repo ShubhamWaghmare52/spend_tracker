@@ -171,6 +171,9 @@ fun HomeScreen(
     statementDue: Boolean = false,
     onImportStatement: () -> Unit = {},
     onPutOffStatement: () -> Unit = {},
+    splitSuggestion: com.shubham.spendtracker.data.SplitSuggestions.Suggestion? = null,
+    onAcceptSplit: (com.shubham.spendtracker.data.SplitSuggestions.Suggestion) -> Unit = {},
+    onDismissSplit: (com.shubham.spendtracker.data.SplitSuggestions.Suggestion) -> Unit = {},
     backupReminder: com.shubham.spendtracker.data.BackupReminder.Kind? = null,
     onFixBackup: () -> Unit = {},
     onPutOffBackup: () -> Unit = {},
@@ -310,6 +313,11 @@ fun HomeScreen(
             Entrance(2, playIntro) {
                 BalanceCheckCard(gaps, onAdd = { addingPayment = paymentFor(it) }, onDismiss = { onDismissGap(it.key) })
             }
+        }
+
+        // A payment that friends seem to have paid their shares of
+        if (splitSuggestion != null) {
+            Entrance(2, playIntro) { SplitNudge(splitSuggestion, { onAcceptSplit(splitSuggestion) }, { onDismissSplit(splitSuggestion) }) }
         }
 
         // Data that isn't safely backed up: no automatic backup, or the last one failed or is old
@@ -978,6 +986,38 @@ private fun UpcomingCard(
             }
         }
         repeating.take(5).forEach { r -> RecurringRow(r) { onOpenRepeating(r) } }
+    }
+}
+
+@Composable
+private fun SplitNudge(s: com.shubham.spendtracker.data.SplitSuggestions.Suggestion, onAccept: () -> Unit, onDismiss: () -> Unit) {
+    val names = s.payers.map { payeeName(it.credit.merchant) ?: "Someone" }
+    val who = when (names.size) {
+        1 -> names[0]
+        2 -> "${names[0]} and ${names[1]}"
+        else -> "${names.dropLast(1).joinToString(", ")} and ${names.last()}"
+    }
+    val share = s.payers.first().credit.amountPaise
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🤝", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Did you split ${payeeName(s.payment.merchant) ?: "this payment"}?", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "$who sent about ${formatRupeesShort(share)} each, a ${s.ways}-way share of ${formatRupees(s.payment.amountPaise)}. " +
+                            "Record it as a split, already paid back.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not a split") }
+                TextButton(onClick = onAccept, modifier = Modifier.heightIn(min = 48.dp)) { Text("Record split") }
+            }
+        }
     }
 }
 

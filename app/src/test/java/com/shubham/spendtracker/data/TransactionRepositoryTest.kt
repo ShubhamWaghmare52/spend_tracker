@@ -142,6 +142,17 @@ class TransactionRepositoryTest {
         assertEquals(listOf("Food", Categorizer.OTHER, "Business"), repo.allOnce().sortedBy { it.timestamp }.map { it.category })
     }
 
+    @Test fun recordingPaidBackSharesSettlesThemAndLeavesTheRestToTheUser() = runBlocking {
+        val bill = repo.ingest(parsed(147_576, TxnType.DEBIT, "district.movies@hdfcbank", ts = 1_000_000L))!!
+        repo.addPaidBackShares(bill, listOf(Triple("Vajresh", 49_167L, 2_000_000L), Triple("Pranav", 49_167L, 3_000_000L)))
+        // A second call (a double tap) adds nothing.
+        repo.addPaidBackShares(bill, listOf(Triple("Vajresh", 49_167L, 2_000_000L)))
+        val shares = db.transactions().splitsFor(bill.id)
+        assertEquals(listOf("Vajresh", "Pranav"), shares.map { it.person })
+        assertEquals(listOf(2_000_000L, 3_000_000L), shares.map { it.settledAt })
+        assertEquals(0L, shares.filter { it.settledAt == null }.sumOf { it.sharePaise })
+    }
+
     @Test fun splitCanExcludePayer() = runBlocking {
         val txn = repo.ingest(parsed(90000, TxnType.DEBIT, "Dinner"))!!
         repo.split(txn, listOf("Rahul", "Amit"), includeSelf = false)

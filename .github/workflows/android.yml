@@ -29,8 +29,30 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Robolectric downloads its Android SDK jar from Maven Central the first time a test needs it. Keep it
+      # between runs, and if the download still drops (the runner's network is not always up), run again.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdk-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts') }}
+
       - name: Unit tests
-        run: ./gradlew :app:testDebugUnitTest
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew :app:testDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/tests.log"; then
+              exit 0
+            fi
+            # Only a failed download is retried; a real test failure fails the build straight away.
+            if ! grep -q "MavenArtifactFetcher" "$RUNNER_TEMP/tests.log"; then
+              echo "Tests failed for a reason other than a download; not retrying."
+              exit 1
+            fi
+            echo "::warning::Robolectric could not download its Android SDK (attempt $attempt of 3); trying again."
+            sleep 20
+          done
+          echo "Robolectric could not download its Android SDK after 3 attempts."
+          exit 1
 
       # Signs with the release key when the repository secrets are there; otherwise the build falls
       # back to the debug key and a tag isn't published (releases are then signed and uploaded by hand).

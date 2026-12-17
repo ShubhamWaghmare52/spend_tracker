@@ -226,6 +226,7 @@ class MainActivity : FragmentActivity() {
         removeCopiesOnce(this)
         repairStatementSelfTransfersOnce(this)
         markWalletTopUpsOnce(this)
+        linkPayeeHandlesOnce(this)
         resolveTruncatedPayeesOnce(this)
         removeStatementCopiesOnce(this)
 
@@ -859,6 +860,8 @@ class MainActivity : FragmentActivity() {
         private const val COPIES_REPAIR = 1
         private const val KEY_STATEMENT_REPAIRED = "statement_self_repaired"
         private const val STATEMENT_REPAIR = 1
+        private const val KEY_HANDLES_LINKED = "payee_handles_linked"
+        private const val HANDLES_LINK = 1
         private const val KEY_WALLET_TOPUPS = "wallet_topups_marked"
         private const val WALLET_TOPUPS = 1
         private const val KEY_PAYEES_RESOLVED = "statement_payees_resolved"
@@ -934,6 +937,17 @@ class MainActivity : FragmentActivity() {
                         ).show()
                     }
                 }
+            }
+        }
+
+        /** Once per [HANDLES_LINK]: a personal UPI ID that spells a person's name joins that person's other payments. */
+        fun linkPayeeHandlesOnce(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getInt(KEY_HANDLES_LINKED, 0) >= HANDLES_LINK) return
+            val app = context.spendApp
+            app.appScope.launch {
+                app.repository.learnPayeeNamesFromHistory()
+                prefs.edit().putInt(KEY_HANDLES_LINKED, HANDLES_LINK).apply()
             }
         }
 

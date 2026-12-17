@@ -109,6 +109,25 @@ class TransactionRepositoryTest {
         )
     }
 
+    @Test fun personalIdJoinsTheNamedPersonWhenTheNameIsUnambiguous() {
+        val names = listOf("Pranav Amar Bhosale", "PRANAV AMAR BHOSALE", "Rahul Sharma", "Pranav Joshi")
+        assertEquals("Pranav Amar Bhosale", com.shubham.spendtracker.parser.HandleNames.nameFor("pranavbhosale2001@oksbi", names))
+        assertEquals("Rahul Sharma", com.shubham.spendtracker.parser.HandleNames.nameFor("sharma.rahul-2@okaxis", names))
+        // Two different people could spell it, or the ID is too short or masked: no guess.
+        assertEquals(null, com.shubham.spendtracker.parser.HandleNames.nameFor("pranavbhosale@oksbi", names + "Pranav K Bhosale"))
+        assertEquals(null, com.shubham.spendtracker.parser.HandleNames.nameFor("rs@okaxis", names))
+        assertEquals(null, com.shubham.spendtracker.parser.HandleNames.nameFor("*vi77@okaxis", names))
+    }
+
+    @Test fun historyNamesAPersonalIdAfterTheirFullName() = runBlocking {
+        repo.ingest(parsed(5000, TxnType.DEBIT, "pranavbhosale2001@oksbi", ts = 1_000_000L))!!
+        repo.ingest(parsed(49000, TxnType.CREDIT, "Pranav Amar Bhosale", ts = 5_000_000L, source = TxnSource.NOTIFICATION, sourceApp = "Google Pay"))!!
+
+        repo.learnPayeeNamesFromHistory()
+
+        assertEquals(listOf("Pranav Amar Bhosale", "Pranav Amar Bhosale"), repo.allOnce().sortedBy { it.timestamp }.map { it.merchant })
+    }
+
     @Test fun splitCanExcludePayer() = runBlocking {
         val txn = repo.ingest(parsed(90000, TxnType.DEBIT, "Dinner"))!!
         repo.split(txn, listOf("Rahul", "Amit"), includeSelf = false)

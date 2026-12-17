@@ -51,4 +51,23 @@ class PayeeNamesTest {
     @Test fun neverStripsToNothing() {
         assertEquals("Limited", d("LIMITED"))
     }
+
+    @Test fun gatewayShopIdsReadAsTheShop() {
+        assertEquals("District by Zomato", d("districtbyzomat725722.rzp@hdfcbank"))
+        assertEquals("Yogabar", d("yogabar876531.rzp@rxairtel"))
+        assertEquals("District Movies", d("districtmovies.payu@hdfcbank"))
+        assertEquals("Google Play", d("playstore1.bd@axisbank"))
+        assertEquals("Swiggy", d("upiswiggy@icici"))
+        assertEquals("DMart", d("dmartavenuesupermart.27186159@hdfcbank"))
+    }
+
+    @Test fun idsThatSayNothingAreKept() {
+        assertEquals("pinelabs.10502981@pineaxis", d("pinelabs.10502981@pineaxis"))
+        assertEquals("msankitsajwanministriestrust.eazypay@icici", d("msankitsajwanministriestrust.eazypay@icici"))
+        assertEquals("q691880205@ybl", d("q691880205@ybl"))
+    }
+
+    @Test fun peopleWithBrandLikeLettersAreNotRenamed() {
+        assertEquals("Uberoi Rahul", d("uberoi.rahul@okaxis"))
+    }
 }

@@ -2,6 +2,7 @@ package com.shubham.spendtracker.data
 
 import com.shubham.spendtracker.parser.Categorizer
 import com.shubham.spendtracker.parser.Deduper
+import com.shubham.spendtracker.parser.HandleNames
 import com.shubham.spendtracker.parser.NotificationParser
 import com.shubham.spendtracker.parser.ParsedTxn
 import com.shubham.spendtracker.parser.ParsedUpcoming
@@ -520,9 +521,24 @@ class TransactionRepository(private val dao: TransactionDao) {
                 ?.let { Categorizer.merchantKey(it) }
                 ?.let { key -> if (dao.merchantAlias(key) == null) dao.saveMerchantAlias(MerchantAlias(key, merchant.trim())) }
         }
+        linkHandlesToNames()
         val names = dao.payeeNames()
         names.forEach { dao.renamePayee(it.vpa, it.name) }
         return names.size
+    }
+
+    /**
+     * A personal UPI ID that spells a person's name ("pranavbhosale2001@oksbi") is named after them
+     * when exactly one such name is on other payments, so both read as one payee.
+     */
+    private suspend fun linkHandlesToNames() {
+        val rows = dao.withMerchant()
+        val people = rows.mapNotNull { it.merchant }.filter { '@' !in it && ' ' in it }.distinct()
+        if (people.isEmpty()) return
+        rows.mapNotNull { it.merchant?.trim()?.lowercase() }.filter { '@' in it }.distinct().forEach { vpa ->
+            if (dao.payeeName(vpa) != null) return@forEach
+            HandleNames.nameFor(vpa, people)?.let { dao.savePayeeName(PayeeName(vpa, it)) }
+        }
     }
 
     private fun statementPayeeFromRaw(row: Transaction): String? {

@@ -43,8 +43,33 @@ object PayeeNames {
         return if (s.none { it.isLowerCase() } || s.none { it.isUpperCase() }) titleCase(s) else s
     }
 
+    // Payment gateways issue business IDs as "<shop><number>.<gateway>@bank" ("yogabar876531.rzp@rxairtel").
+    private val gatewayId = Regex("""^([a-z][a-z0-9]*?)\d*\.(?:rzp|razorpay|payu|eazypay|bd|billdesk|cf|cashfree|ccavenue|bpay)$""")
+
+    // Shops whose IDs are run-together words, so title-casing alone can't read them.
+    private val brands = listOf(
+        "districtbyzomato" to "District by Zomato", "districtbyzomat" to "District by Zomato",
+        "districtmovies" to "District Movies", "zomato" to "Zomato", "swiggy" to "Swiggy", "blinkit" to "Blinkit",
+        "zepto" to "Zepto", "bigbasket" to "BigBasket", "playstore" to "Google Play", "googleplay" to "Google Play",
+        "dmartavenue" to "DMart", "netflix" to "Netflix", "spotify" to "Spotify", "irctc" to "IRCTC",
+        "bookmyshow" to "BookMyShow", "olacabs" to "Ola", "makemytrip" to "MakeMyTrip",
+    )
+
+    // A shop name this long, run together, can't be told apart from noise: keep the ID.
+    private const val MAX_GLUED_NAME = 14
+
+    private fun business(user: String): String? {
+        val base = gatewayId.matchEntire(user)?.groupValues?.get(1) ?: user.takeIf { b -> brands.any { it.first in b } }
+            ?: return null
+        val letters = base.trimEnd { it.isDigit() }
+        brands.firstOrNull { letters.startsWith(it.first) || it.first in letters }?.let { return it.second }
+        return if (gatewayId.matches(user) && letters.length in 3..MAX_GLUED_NAME) titleCase(letters) else null
+    }
+
     private fun fromUpiId(vpa: String): String {
-        val user = vpa.substringBefore('@')
+        val user = vpa.substringBefore('@').lowercase()
+        business(user)?.let { return it }
+        if (gatewayId.matches(user)) return vpa
         val digits = user.filter(Char::isDigit)
         if (user.length >= 10 && digits.length == user.length) return "UPI ••${digits.takeLast(4)}"
         val words = user.split(handleSplit).filter { it.isNotEmpty() }

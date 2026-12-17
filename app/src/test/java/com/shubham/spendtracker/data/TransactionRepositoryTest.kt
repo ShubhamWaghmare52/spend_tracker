@@ -65,6 +65,50 @@ class TransactionRepositoryTest {
         assertEquals("Food", debitFuture.category)
     }
 
+    private val topUpText = "Balance added successfully. Rs 491.00 added to Amazon Pay Wallet. Updated Balance: 1270.99."
+
+    @Test fun walletTopUpPairIsASelfTransferButAFriendsPaymentIsNot() = runBlocking {
+        val load = repo.ingest(parsed(49100, TxnType.DEBIT, "amazonpaybalanceload@yapl", ts = 1_000_000L))!!
+        val credit = repo.ingest(
+            parsed(49100, TxnType.CREDIT, null, last4 = null, ts = 1_060_000L, source = TxnSource.NOTIFICATION, sourceApp = "Amazon Pay")
+                .copy(rawText = topUpText),
+        )!!
+        val friend = repo.ingest(parsed(49000, TxnType.CREDIT, "Pranav Amar Bhosale", ts = 900_000L, source = TxnSource.NOTIFICATION, sourceApp = "Google Pay"))!!
+        val walletSpend = repo.ingest(parsed(49192, TxnType.DEBIT, "Amazon Pay", last4 = null, ts = 800_000L, source = TxnSource.NOTIFICATION, sourceApp = "Amazon Pay"))!!
+
+        assertEquals(Categorizer.SELF, load.category)
+        assertEquals(Categorizer.SELF, credit.category)
+        assertEquals(Categorizer.INCOME, friend.category)
+        assertEquals("Shopping", walletSpend.category)
+    }
+
+    @Test fun walletCashbackIsStillIncome() {
+        val cashback = "Cashback Rs 10 added to Amazon Pay Wallet"
+        assertEquals(Categorizer.INCOME, Categorizer.categorize(TxnType.CREDIT, null, cashback))
+        assertEquals(Categorizer.SELF, Categorizer.categorize(TxnType.CREDIT, null, topUpText))
+        assertEquals(Categorizer.SELF, Categorizer.categorize(TxnType.DEBIT, "Amazonpaybalanceload", "debited"))
+        assertEquals("Shopping", Categorizer.categorize(TxnType.DEBIT, "Amazon", "debited"))
+    }
+
+    @Test fun repairMarksOldWalletTopUpsButKeepsTheUsersOwnChoices() = runBlocking {
+        fun row(type: TxnType, merchant: String?, raw: String, ts: Long, category: String, note: String? = null) = Transaction(
+            amountPaise = 49100, type = type, merchant = merchant, accountLast4 = null, source = TxnSource.SMS, sourceApp = "AD-BOBSMS-S",
+            timestamp = ts, upiRef = null, category = category, rawText = raw, note = note,
+        )
+        db.transactions().insert(row(TxnType.DEBIT, "amazonpaybalanceload@yapl", "debit", 1_000L, "Shopping"))
+        db.transactions().insert(row(TxnType.CREDIT, null, topUpText, 2_000L, Categorizer.INCOME))
+        db.transactions().insert(row(TxnType.DEBIT, "amazonpaybalanceload@yapl", "debit", 3_000L, "Shopping", note = "gift card"))
+        db.transactions().insert(row(TxnType.CREDIT, "Rahul", "Rs 491 credited", 4_000L, Categorizer.INCOME))
+
+        assertEquals(2, repo.markWalletTopUps())
+        assertEquals(0, repo.markWalletTopUps())
+
+        assertEquals(
+            listOf(Categorizer.SELF, Categorizer.SELF, "Shopping", Categorizer.INCOME),
+            repo.allOnce().sortedBy { it.timestamp }.map { it.category },
+        )
+    }
+
     @Test fun splitCanExcludePayer() = runBlocking {
         val txn = repo.ingest(parsed(90000, TxnType.DEBIT, "Dinner"))!!
         repo.split(txn, listOf("Rahul", "Amit"), includeSelf = false)

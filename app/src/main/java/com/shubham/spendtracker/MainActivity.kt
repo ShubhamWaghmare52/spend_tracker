@@ -225,6 +225,7 @@ class MainActivity : FragmentActivity() {
         reparseNotificationsOnce(this)
         removeCopiesOnce(this)
         repairStatementSelfTransfersOnce(this)
+        markWalletTopUpsOnce(this)
         resolveTruncatedPayeesOnce(this)
         removeStatementCopiesOnce(this)
 
@@ -858,6 +859,8 @@ class MainActivity : FragmentActivity() {
         private const val COPIES_REPAIR = 1
         private const val KEY_STATEMENT_REPAIRED = "statement_self_repaired"
         private const val STATEMENT_REPAIR = 1
+        private const val KEY_WALLET_TOPUPS = "wallet_topups_marked"
+        private const val WALLET_TOPUPS = 1
         private const val KEY_PAYEES_RESOLVED = "statement_payees_resolved"
         private const val KEY_COPIES_REMOVED = "statement_copies_removed"
         private const val COPIES_REMOVE = 1
@@ -931,6 +934,18 @@ class MainActivity : FragmentActivity() {
                         ).show()
                     }
                 }
+            }
+        }
+
+        /** Once per [WALLET_TOPUPS]: money loaded into the user's own UPI wallet stops counting as spending and income. */
+        fun markWalletTopUpsOnce(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getInt(KEY_WALLET_TOPUPS, 0) >= WALLET_TOPUPS) return
+            val app = context.spendApp
+            app.appScope.launch {
+                val changed = app.repository.markWalletTopUps()
+                prefs.edit().putInt(KEY_WALLET_TOPUPS, WALLET_TOPUPS).apply()
+                if (changed > 0) com.shubham.spendtracker.widget.SpendWidget.refresh(context)
             }
         }
 

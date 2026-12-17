@@ -279,6 +279,32 @@ class TransactionRepository(private val dao: TransactionDao) {
     }
 
     /**
+     * Marks money the user loaded into their own UPI wallet as [Categorizer.SELF]: the bank debit to the wallet's
+     * top-up payee (once shown as Shopping) and the wallet's "balance added" credit (once shown as Income).
+     * Leaves rows alone that carry the user's note, tags or splits, and debits whose merchant the user
+     * categorised themselves. Returns how many rows changed.
+     */
+    suspend fun markWalletTopUps(): Int = ingestLock.withLock {
+        val withSplits = dao.allSplits().map { it.txnId }.toSet()
+        val savedByUser = mutableMapOf<String, Boolean>()
+        var changed = 0
+        for (row in dao.all()) {
+            if (row.category == Categorizer.SELF || row.note != null || row.tags != null || row.id in withSplits) continue
+            val topUp = when (row.type) {
+                TxnType.CREDIT -> row.category == Categorizer.INCOME && Categorizer.isWalletTopUpCredit(row.rawText)
+                TxnType.DEBIT -> Categorizer.isWalletTopUpPayee(row.merchant) && !(
+                    Categorizer.merchantKey(row.merchant)?.let { k -> savedByUser.getOrPut(k) { dao.merchantCategory(k) != null } } ?: false
+                    )
+            }
+            if (topUp) {
+                dao.update(row.copy(category = Categorizer.SELF))
+                changed++
+            }
+        }
+        changed
+    }
+
+    /**
      * Cleans up broken statement rows left by pre-fix PDF imports (flipped debit/credit or unknown-bank
      * duplicates sharing the same account and UPI ref) and restores categories on payments that were
      * falsely marked [Categorizer.SELF] because of them. Rows about to be removed go to [backUpRemoved] first.

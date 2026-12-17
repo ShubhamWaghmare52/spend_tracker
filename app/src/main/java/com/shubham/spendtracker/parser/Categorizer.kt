@@ -79,13 +79,34 @@ object Categorizer {
     fun isCardBillPayment(type: TxnType, rawText: String): Boolean =
         type == TxnType.DEBIT && cardBill.containsMatchIn(rawText) && !cardSpend.containsMatchIn(rawText)
 
+    // Amazon Pay's UPI payee for adding money to its wallet is "amazonpaybalanceload@yapl"; other wallets name theirs alike.
+    private val walletTopUpPayee = Regex("""balanceload|walletload|wallettopup|walletrecharge|loadwallet|addtowallet""")
+
+    // The wallet's own receipt for a top-up ("Balance added successfully. Rs 491.00 added to Amazon Pay Wallet.").
+    private val walletTopUpText = Regex(
+        """\bbalance added successfully\b|\badded to (?:your )?(?:amazon pay|paytm|phonepe|mobikwik|freecharge|jio ?money) wallet\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val walletBonus = Regex("""\b(cashback|reward\w*|refund\w*|revers\w*|bonus|gift)\b""", RegexOption.IGNORE_CASE)
+
+    /** A bank debit that loads the user's own UPI wallet: money moving to themselves, not spending. */
+    fun isWalletTopUpPayee(merchant: String?): Boolean {
+        val key = merchantKey(merchant) ?: return false
+        return walletTopUpPayee.containsMatchIn(key)
+    }
+
+    /** The wallet's receipt for money the user added to it. Cashback and refunds credited to a wallet are real income. */
+    fun isWalletTopUpCredit(rawText: String): Boolean =
+        walletTopUpText.containsMatchIn(rawText) && !walletBonus.containsMatchIn(rawText)
+
     /**
      * [ownPayees] are payees already seen in the user's own self transfers; paying one of them again
      * is a self transfer even when the receiving account sends no credit SMS to pair it with.
      */
     fun categorize(type: TxnType, merchant: String?, rawText: String, ownPayees: Collection<String> = emptyList()): String {
-        if (type == TxnType.CREDIT) return INCOME
+        if (type == TxnType.CREDIT) return if (isWalletTopUpCredit(rawText)) SELF else INCOME
         if (isCardBillPayment(type, rawText)) return SELF
+        if (isWalletTopUpPayee(merchant)) return SELF
         if (cashWithdrawal.containsMatchIn(rawText)) return CASH
         if (isOwnPayee(merchant, ownPayees)) return SELF
         // Match the payee only; raw SMS text has words like "current" or "bill" that mislead.

@@ -171,6 +171,9 @@ fun HomeScreen(
     statementDue: Boolean = false,
     onImportStatement: () -> Unit = {},
     onPutOffStatement: () -> Unit = {},
+    backupReminder: com.shubham.spendtracker.data.BackupReminder.Kind? = null,
+    onFixBackup: () -> Unit = {},
+    onPutOffBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var period by rememberSaveable { mutableStateOf(Period.WEEK) }
@@ -307,6 +310,11 @@ fun HomeScreen(
             Entrance(2, playIntro) {
                 BalanceCheckCard(gaps, onAdd = { addingPayment = paymentFor(it) }, onDismiss = { onDismissGap(it.key) })
             }
+        }
+
+        // Data that isn't safely backed up: no automatic backup, or the last one failed or is old
+        if (backupReminder != null) {
+            Entrance(2, playIntro) { BackupNudge(backupReminder, onFixBackup, onPutOffBackup) }
         }
 
         // Once a month: import last month's statement for the small payments banks don't send an SMS for
@@ -970,6 +978,34 @@ private fun UpcomingCard(
             }
         }
         repeating.take(5).forEach { r -> RecurringRow(r) { onOpenRepeating(r) } }
+    }
+}
+
+@Composable
+private fun BackupNudge(kind: com.shubham.spendtracker.data.BackupReminder.Kind, onFix: () -> Unit, onPutOff: () -> Unit) {
+    val (title, body, action) = when (kind) {
+        com.shubham.spendtracker.data.BackupReminder.Kind.NOT_SET_UP ->
+            Triple("Back up your payments", "Your history lives only on this phone. A weekly copy into a synced folder protects it.", "Set up")
+        com.shubham.spendtracker.data.BackupReminder.Kind.FAILED ->
+            Triple("Your last backup failed", "Choose the backup folder again so your history stays safe.", "Fix")
+        com.shubham.spendtracker.data.BackupReminder.Kind.STALE ->
+            Triple("Your backup is out of date", "It should run every week. Back up now to bring it up to date.", "Back up now")
+    }
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("💾", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.SemiBold)
+                    Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onPutOff, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
+                TextButton(onClick = onFix, modifier = Modifier.heightIn(min = 48.dp)) { Text(action) }
+            }
+        }
     }
 }
 

@@ -339,6 +339,10 @@ class MainActivity : FragmentActivity() {
                 val overview by androidx.lifecycle.viewmodel.compose.viewModel<com.shubham.spendtracker.ui.OverviewViewModel>().insights.collectAsStateWithLifecycle()
                 // The monthly nudge only makes sense once the user has at least one recognised bank account.
                 val hasBank = remember(txns) { txns.any { com.shubham.spendtracker.parser.bankName(it.sourceApp) != null } }
+                val backupPutOff by com.shubham.spendtracker.data.BackupReminder.putOffUntil(context).collectAsStateWithLifecycle()
+                val backupReminder = com.shubham.spendtracker.data.BackupReminder.due(
+                    backupState ?: AutoBackup.State(), txns.size, backupPutOff ?: 0L, System.currentTimeMillis(),
+                )
                 val statementDue = hasBank && statementState?.let { com.shubham.spendtracker.statement.StatementReminder.due(it, overview.today) } == true
                 val setCategory: (Transaction, String) -> Unit = { t, c -> app.appScope.launch { app.repository.setCategory(t, c) } }
                 val splits by app.repository.splits.collectAsStateWithLifecycle(emptyList())
@@ -601,6 +605,12 @@ class MainActivity : FragmentActivity() {
                                 statementDue = statementDue,
                                 onImportStatement = launchStatementPicker,
                                 onPutOffStatement = { com.shubham.spendtracker.statement.StatementReminder.putOff(context) },
+                                backupReminder = backupReminder,
+                                onFixBackup = {
+                                    if (backupReminder == com.shubham.spendtracker.data.BackupReminder.Kind.STALE) AutoBackup.backUpSoon(context)
+                                    else folderLauncher.launch(null)
+                                },
+                                onPutOffBackup = { com.shubham.spendtracker.data.BackupReminder.putOff(context) },
                                 modifier = m,
                             )
                             else -> TransactionsScreen(txns, splits, actions, m)

@@ -14,6 +14,8 @@ import com.shubham.spendtracker.ingest.IngestLog
 import com.shubham.spendtracker.spendApp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
@@ -32,6 +34,10 @@ object AutoBackup {
     const val KEEP = 4
 
     private val _state = MutableStateFlow<State?>(null)
+
+    // Turning backup on starts two runs at once (the weekly job's first run and a backup now); one at a time,
+    // or both write today's file and the folder ends up with "… (1).csv" beside it.
+    private val running = Mutex()
 
     fun state(context: Context): StateFlow<State?> {
         if (_state.value == null) _state.value = read(context)
@@ -63,8 +69,8 @@ object AutoBackup {
     }
 
     /** Writes today's backup and removes old ones beyond [KEEP]. Returns whether it worked. */
-    suspend fun backUp(context: Context): Boolean {
-        val tree = read(context).folder ?: return false
+    suspend fun backUp(context: Context): Boolean = running.withLock {
+        val tree = read(context).folder ?: return@withLock false
         val ok = runCatching {
             val resolver = context.contentResolver
             val (csv, count) = context.spendApp.repository.backupCsv()
@@ -78,7 +84,7 @@ object AutoBackup {
         }.onFailure { IngestLog.error(context, "AutoBackup", it) }.isSuccess
         prefs(context).edit().putLong("last_at", System.currentTimeMillis()).putBoolean("last_ok", ok).apply()
         _state.value = read(context)
-        return ok
+        ok
     }
 
     /** This app's backups in the folder, as (document, file name). */

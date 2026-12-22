@@ -1,0 +1,95 @@
+# data
+
+## Overview
+
+Stores payments and everything the user attaches to them. `TransactionRepository` is the only path to the Room
+database; the other files hold preferences, spending alerts, split matching and backups. Text is read elsewhere
+([parser](../parser/README.md), [statement](../statement/README.md), [takeout](../takeout/README.md)); figures are derived in [insights](../insights/README.md).
+
+## Interface
+
+### Database
+
+- `Transaction`, `MerchantCategory`, `Split`, `UpcomingDebit`, `PayeeName`, `MerchantAlias` (`Transaction.kt`):
+  the six Room entities. `Tags` parses and joins the comma-separated tag column.
+- `TransactionDao`, `AppDatabase` (`AppDatabase.kt`): queries, version 5 of the schema and the migrations from 1 up.
+- `TransactionRepository` (`TransactionRepository.kt`), built once in `SpendApp.repository`:
+
+| Purpose | Functions |
+| --- | --- |
+| Observe | `transactions`, `splits`, `upcoming` |
+| Record | `ingest` (null when merged into an existing row), `addManual`, `saveUpcoming`, `dismissUpcoming` |
+| Edit | `setCategory`, `saveNote`, `renamePayee`, `sortPayee`, `delete`, `restore` |
+| Split | `split`, `addPaidBackShares`, `removeSplits`, `setSettled` |
+| Import and export | `importStatement`, `importGooglePayNames`, `importBackup`, `backupCsv` |
+| Query | `spentSince`, `debitsSince`, `spentInCategorySince`, `allOnce` |
+| Re-read and repair | `clearSmsImports`, `reparseNotifications`, `removeCopies`, `removeStatementCopies`, `repairStatementSelfTransfers`, `recategoriseOther`, `markWalletTopUps`, `resolveTruncatedPayees`, `learnPayeeNamesFromHistory` |
+
+- `ManualPayment` (`ManualPayment.kt`): a payment typed in by the user.
+
+### Splits
+
+- `SplitMatcher` (`SplitMatcher.kt`): which outstanding shares an incoming credit pays back, by first name and amount.
+- `SplitSuggestions`, `DismissedSplitSuggestions` (`SplitSuggestions.kt`): payments that look shared, and the ones waved away.
+- `Reminder` (`Reminder.kt`): the reminder text and `upi://pay` link for a friend who owes.
+
+### Settings and alerts
+
+- `AppSettings` (`AppSettings.kt`): app lock, privacy mode, balances card, unusual-payment alerts, theme,
+  palette, UPI ID. `update` saves and publishes.
+- `DailyLimit`, `Budgets`, `LowBalance`: each keeps its threshold and has a `checkAndNotify`.
+- `Notifier` (`Notifier.kt`): every notification, one `Channel` per kind. Call `afterNewPayment` after live
+  payments, not after an inbox import.
+- `DismissedGaps`, `DismissedRecurring`: suggestions the user hid.
+
+### Backups
+
+- `CsvBackup` (`CsvBackup.kt`): writes and reads the CSV format.
+- `AutoBackup` (`AutoBackup.kt`): the weekly backup to a chosen folder; keeps the newest `KEEP` (4) files.
+- `BackupReminder` (`BackupReminder.kt`): `due` says whether to nudge the user about backups.
+- `RemovedRowsBackup` (`RemovedRowsBackup.kt`): saves rows a statement cleanup is about to delete; null if it couldn't.
+
+## Invariants
+
+- Amounts are positive `Long` paise; `type` gives the direction. Times are epoch milliseconds.
+- `ingestLock` is a non-reentrant `Mutex`. Code that already holds it must call the private helpers
+  (`ingestLocked`, `learnPayeeNamesLocked`, `removeStatementCopiesLocked` and so on), never a public function that
+  locks. Simple edits such as `split`, `setCategory`, `saveNote` and `delete` don't take it.
+- `splits.txnId` has no foreign key. Code that deletes a payment must deal with its splits itself.
+- An entity change needs a version bump in `AppDatabase`, a `Migration` registered in `create`, and the exported
+  schema under `app/schemas`. `MigrationTest` checks migrations from version 2 up; 1 to 2 has no exported schema or test.
+- Pass `settleSplits = false` to `ingest` when re-reading old messages, so a share the user marked unpaid isn't
+  settled again.
+- `merchant_categories` and `merchant_aliases` are keyed by `Categorizer.merchantKey`; `payee_names` by the
+  lowercased UPI ID or other payee text without spaces, such as a one-word merchant or a cut-off UPI ID.
+- `importStatement`, `removeStatementCopies` and `repairStatementSelfTransfers` can delete statement rows. They hand
+  the rows to `backUpRemoved` first and delete none if it returns false. The default callback saves nothing and
+  returns true, so callers must supply one. Rows with splits are never deleted.
+- `importBackup` never replaces what is on the phone: a payment already here takes the backup's note, tags and
+  splits only where it has none, and its category only if none was picked. Picked debit categories are remembered
+  for merchants that have none, except "Other", and Self transfer on a payment with a UPI ref (that may be automatic).
+- `setCategory` on a debit with a usable merchant applies to every debit to that merchant. On a credit it changes
+  that row only.
+- `spentSince` and `debitsSince` leave out `Categorizer.SELF`; `spentInCategorySince` counts exactly the category given.
+- Pass `inferRenames = true` to `learnPayeeNamesFromHistory` only for rows from a backup or from before renames
+  were stored; otherwise an old misreading is kept as the user's choice.
+- `CsvBackup.read` accepts the current header and both older ones. `timestamp` is what an import uses; `date` is
+  for people. Add new columns at the end.
+- `DailyLimit` and `Budgets` alert once per level per day or month. `LowBalance.due` alerts again only after the
+  balance has recovered. Changing any of the thresholds resets its alerts.
+- With app lock on, `Notifier.notify` hides alerts from the lock screen (`VISIBILITY_SECRET`).
+
+## Side Effects
+
+- Database: `spend.db`.
+- Preferences: `spend` (limit, low balance, dismissed items), `settings`, `budgets`, `auto_backup`, `backup_reminder`.
+- `AppSettings` also sets `AmountMask.hidden` in the `ui` package.
+- `AutoBackup.enable` takes a lasting permission on the folder, schedules the `auto-backup` WorkManager job and
+  runs a backup at once. Each run writes, and deletes, files in that folder and logs to `IngestLog`.
+- `RemovedRowsBackup.save` writes to Downloads through MediaStore, or to the app's own folder before Android 10.
+- `Notifier.notify` creates channels and posts notifications; it does nothing without permission on Android 13+.
+
+## Verification
+
+- Run from the repository root: `./gradlew :app:testDebugUnitTest --tests 'com.shubham.spendtracker.data.*'`
+- Tests cover the repository, migrations, the CSV format, splits, `Reminder` and `BackupReminder`.

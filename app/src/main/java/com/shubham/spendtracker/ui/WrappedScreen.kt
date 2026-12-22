@@ -141,7 +141,7 @@ fun WrappedScreen(txns: List<Transaction>, modifier: Modifier = Modifier) {
         ) {
             Text(if (isCurrent) "$monthName so far" else monthName, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.titleMedium)
             Text(formatRupeesShort(stats.spentPaise), color = Color.White, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-            Text("across ${stats.payments} payments", color = Color.White.copy(alpha = 0.85f))
+            Text("across ${stats.payments} ${if (stats.payments == 1) "payment" else "payments"}", color = Color.White.copy(alpha = 0.85f))
             if (before > 0) {
                 val diff = stats.spentPaise - before
                 Spacer(Modifier.height(12.dp))

@@ -1,5 +1,7 @@
 package com.shubham.spendtracker.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -143,7 +145,7 @@ fun BudgetsScreen(
 
     if (adding) {
         ModalBottomSheet(onDismissRequest = { adding = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(Modifier.padding(bottom = 32.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
                 Text(
                     "Budget for…",
                     Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -221,7 +223,7 @@ private fun BudgetRow(category: String, spent: Long, budget: Long, onClick: () -
             Text(
                 when {
                     budget <= 0 -> "${formatRupeesShort(spent)} spent this month"
-                    level == DailyLimit.Level.OVER -> "${formatRupeesShort(spent)} spent · ${formatRupeesShort(spent - budget)} over"
+                    spent > budget -> "${formatRupeesShort(spent)} spent · ${formatRupeesShort(spent - budget)} over"
                     else -> "${formatRupeesShort(spent)} spent · ${formatRupeesShort(budget - spent)} left"
                 },
                 style = MaterialTheme.typography.bodySmall,

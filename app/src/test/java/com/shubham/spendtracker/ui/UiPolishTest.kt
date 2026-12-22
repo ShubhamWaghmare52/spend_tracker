@@ -3,6 +3,7 @@ package com.shubham.spendtracker.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import com.shubham.spendtracker.data.AppSettings
 import com.shubham.spendtracker.data.AutoBackup
@@ -200,5 +202,23 @@ class UiPolishTest {
         rule.onNodeWithContentDescription("About App lock").performScrollTo().performClick()
         org.junit.Assert.assertFalse("info click toggled the row", lock)
         rule.onNodeWithText("OK").assertExists()
+    }
+
+    @Test fun largestFirstOnlyDrawsTheRowsOnScreen() {
+        val day = 24 * 60 * 60 * 1000L
+        val txns = (1L..400L).map { sampleTxn(it, "Shop $it").copy(amountPaise = 1_000_000 - it, timestamp = 1_760_000_000_000L + it * day) }
+        rule.setContent {
+            SpendTheme {
+                Box(Modifier.size(width = 400.dp, height = 800.dp)) {
+                    TransactionsScreen(txns = txns, splits = emptyList(), actions = emptyActions())
+                }
+            }
+        }
+        rule.onNodeWithText("Filters").performClick()
+        rule.onNodeWithText("Largest first").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        rule.onNodeWithText("Largest").assertExists() // the filter chip shows the sort is on
+        rule.onNodeWithText("Shop 1").assertExists()
+        rule.onNodeWithText("Shop 400").assertDoesNotExist()
     }
 }

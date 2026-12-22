@@ -38,7 +38,7 @@ object StatementImport {
 
     fun plan(statement: BankStatement, existing: List<Transaction>, zone: ZoneId = ZoneId.systemDefault()): Plan {
         fun dateOf(t: Transaction) = Instant.ofEpochMilli(t.timestamp).atZone(zone).toLocalDate()
-        fun bankOf(t: Transaction) = if (t.sourceApp.startsWith(BankStatement.SOURCE_PREFIX)) t.sourceApp.removePrefix(BankStatement.SOURCE_PREFIX).takeIf { it != BankStatement.UNKNOWN_BANK } else bankName(t.sourceApp)
+        fun bankOf(t: Transaction) = bankName(t.sourceApp)
         val onAccount = existing.filter { t ->
             val bank = bankOf(t)
             (bank == null || statement.bank == null || bank == statement.bank) && (t.accountLast4 == null || statement.last4 == null || t.accountLast4 == statement.last4)
@@ -51,26 +51,31 @@ object StatementImport {
         val matchedHits = arrayOfNulls<Transaction>(statement.lines.size)
         val matched = mutableListOf<Transaction>()
         val firstReadings = statement.lines.map { Narration.read(it, statement.holder, statement.bank) }
-        statement.lines.forEachIndexed { i, line ->
-            val ref = firstReadings[i].upiRef
-            // This statement imported before: the same line, read the same way (a row an older reader got the
-            // direction or amount of wrong doesn't count, and is cleared out as stale below).
-            val hit = existing.firstOrNull {
+        fun claim(find: (Int, StatementLine) -> Transaction?) = statement.lines.forEachIndexed { i, line ->
+            if (matchedAt[i] != null) return@forEachIndexed
+            val hit = find(i, line) ?: return@forEachIndexed
+            used += hit.id
+            matchedAt[i] = hit.timestamp
+            matchedHits[i] = hit
+            matched += hit
+        }
+        // Surest matches first, over all lines, so a line matched only by amount can't take a payment that a later
+        // line names. This statement imported before: the same line, read the same way (a row an older reader got
+        // the direction or amount of wrong doesn't count, and is cleared out as stale below).
+        claim { i, line ->
+            existing.firstOrNull {
                 it.id !in used && it.source == TxnSource.STATEMENT && lineKey(it.rawText) == keys[i] &&
                     it.type == line.type && it.amountPaise == line.amountPaise
             }
-                ?: ref?.let { r -> existing.firstOrNull { it.id !in used && it.upiRef == r && it.type == line.type } }
-                ?: onAccount
-                    .filter { it.id !in used && it.amountPaise == line.amountPaise && it.type == line.type }
-                    .filter { ref == null || it.upiRef == null || it.upiRef == ref }
-                    .filter { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) <= 1 }
-                    .minByOrNull { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) }
-            if (hit != null) {
-                used += hit.id
-                matchedAt[i] = hit.timestamp
-                matchedHits[i] = hit
-                matched += hit
-            }
+        }
+        claim { i, line -> firstReadings[i].upiRef?.let { r -> existing.firstOrNull { it.id !in used && it.upiRef == r && it.type == line.type } } }
+        claim { i, line ->
+            val ref = firstReadings[i].upiRef
+            onAccount
+                .filter { it.id !in used && it.amountPaise == line.amountPaise && it.type == line.type }
+                .filter { ref == null || it.upiRef == null || it.upiRef == ref }
+                .filter { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) <= 1 }
+                .minByOrNull { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) }
         }
 
         // A file that doesn't name its bank is from the bank most of its recorded payments came by SMS from.

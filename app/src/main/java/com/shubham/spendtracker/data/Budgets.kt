@@ -47,7 +47,9 @@ object Budgets {
             if (level.ordinal <= sent) continue
             p.edit().putString(key, "$month:${level.ordinal}").apply()
 
-            val (title, text) = if (level == DailyLimit.Level.OVER) {
+            val (title, text) = if (spent == budget) {
+                "$category budget reached" to "You've spent your whole ${formatRupeesShort(budget, maskable = false)} budget for this month."
+            } else if (level == DailyLimit.Level.OVER) {
                 "$category budget crossed" to
                     "${formatRupeesShort(spent, maskable = false)} spent this month, ${formatRupeesShort(spent - budget, maskable = false)} over your ${formatRupeesShort(budget, maskable = false)} budget."
             } else {

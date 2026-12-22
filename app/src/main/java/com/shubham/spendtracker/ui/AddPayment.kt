@@ -72,6 +72,10 @@ internal fun cleanAmount(input: String): String {
     return kept.take(10).toString()
 }
 
+/** Whether the date picker's day ([utcMidnight], a UTC midnight) is today or earlier where the user is. */
+internal fun isPastOrToday(utcMidnight: Long, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): Boolean =
+    Instant.ofEpochMilli(utcMidnight).atZone(ZoneOffset.UTC).toLocalDate() <= Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+
 /** What the form starts with when filling in a [gap]: the missing amount, just before the bank's SMS. */
 internal fun paymentFor(gap: BalanceGap): ManualPayment {
     val at = if (gap.to - gap.from > 2 * 60_000) gap.to - 60_000 else (gap.from + gap.to) / 2
@@ -169,7 +173,7 @@ fun AddPaymentDialog(
         val state = rememberDatePickerState(
             initialSelectedDateMillis = current.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
             selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= System.currentTimeMillis()
+                override fun isSelectableDate(utcTimeMillis: Long) = isPastOrToday(utcTimeMillis)
             },
         )
         DatePickerDialog(
@@ -178,7 +182,7 @@ fun AddPaymentDialog(
                 TextButton(onClick = {
                     state.selectedDateMillis?.let { utc ->
                         val day = Instant.ofEpochMilli(utc).atZone(ZoneOffset.UTC).toLocalDate()
-                        timestamp = day.atTime(current.toLocalTime()).atZone(zone).toInstant().toEpochMilli()
+                        timestamp = minOf(day.atTime(current.toLocalTime()).atZone(zone).toInstant().toEpochMilli(), System.currentTimeMillis())
                     }
                     pickingDate = false
                 }) { Text("OK") }

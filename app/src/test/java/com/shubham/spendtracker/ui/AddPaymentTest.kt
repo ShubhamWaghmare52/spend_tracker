@@ -29,4 +29,13 @@ class AddPaymentTest {
         assertEquals(TxnType.CREDIT, inGap.type)
         assertEquals(30_000L, inGap.timestamp)
     }
+
+    @Test fun todayCanBePickedJustAfterMidnightInIndia() {
+        val ist = java.time.ZoneId.of("Asia/Kolkata")
+        val now = java.time.LocalDateTime.of(2026, 12, 22, 1, 30).atZone(ist).toInstant().toEpochMilli()
+        fun utc(day: Int) = java.time.LocalDate.of(2026, 12, day).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+        assertEquals(true, isPastOrToday(utc(22), now, ist))
+        assertEquals(true, isPastOrToday(utc(21), now, ist))
+        assertEquals(false, isPastOrToday(utc(23), now, ist))
+    }
 }

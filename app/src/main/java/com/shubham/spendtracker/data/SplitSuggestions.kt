@@ -41,7 +41,11 @@ object SplitSuggestions {
 
     fun find(txns: List<Transaction>, splits: List<Split>, now: Long, dismissed: Set<Long> = emptySet()): List<Suggestion> {
         val alreadySplit = splits.map { it.txnId }.toSet()
-        val credits = txns.filter { it.type == TxnType.CREDIT && it.category == Categorizer.INCOME && !it.merchant.isNullOrBlank() }
+        // A credit that already paid a share back can't be someone's share of another payment too.
+        val spentOn = splits.mapNotNull { it.settledAt }.toSet()
+        val credits = txns.filter {
+            it.type == TxnType.CREDIT && it.category == Categorizer.INCOME && !it.merchant.isNullOrBlank() && it.timestamp !in spentOn
+        }
         val used = mutableSetOf<Long>()
         val payments = txns
             .filter {
@@ -61,6 +65,7 @@ object SplitSuggestions {
                     .distinctBy { payerKey(it.merchant) }
                 ways to matches
             }
+                .filter { (ways, matches) -> matches.size <= ways }
                 .filter { (ways, matches) -> matches.size >= 2 || (matches.size == 1 && ways <= MAX_WAYS_FOR_ONE_PAYER) }
                 .maxWithOrNull(compareBy({ it.second.size }, { -it.first }))
                 ?: return@mapNotNull null

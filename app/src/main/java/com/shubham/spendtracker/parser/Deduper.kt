@@ -1,7 +1,6 @@
 package com.shubham.spendtracker.parser
 
 import com.shubham.spendtracker.data.Transaction
-import com.shubham.spendtracker.statement.BankStatement
 
 /**
  * One payment usually shows up twice: a bank SMS and a UPI-app notification.
@@ -27,30 +26,45 @@ object Deduper {
             old.amountPaise == new.amountPaise &&
                 old.type == new.type &&
                 kotlin.math.abs(old.timestamp - new.timestamp) <= WINDOW_MS &&
+                // Two UPI refs are two payments: a second ₹20 tea a minute after the first.
+                (old.upiRef == null || new.upiRef == null || old.upiRef == new.upiRef) &&
                 // Same source twice is only a duplicate if it is literally the same message
                 // (backfill re-reading an SMS, or a notification being re-posted).
-                (old.source != new.source || old.rawText == new.rawText)
+                (old.source != new.source || old.rawText == new.rawText || isRepost(old, new))
         } ?: candidates.firstOrNull { old ->
             old.amountPaise == new.amountPaise &&
                 kotlin.math.abs(old.timestamp - new.timestamp) <= STANDING_WINDOW_MS &&
                 isStandingDebit(new.type, new.rawText) && isStandingDebit(old.type, old.rawText) &&
+                (old.upiRef == null || new.upiRef == null || old.upiRef == new.upiRef) &&
                 (old.accountLast4 == null || new.accountLast4 == null || old.accountLast4 == new.accountLast4)
         }
     }
+
+    /**
+     * A UPI app showing a notification again after the bank's SMS was merged into it: the row now holds the
+     * SMS's text, so only the app and the payee are left to recognise it by.
+     */
+    private fun isRepost(old: Transaction, new: ParsedTxn) =
+        old.source == TxnSource.NOTIFICATION && " + " in old.sourceApp && new.sourceApp in old.sourceApp &&
+            new.merchant != null && new.merchant.equals(old.merchant, ignoreCase = true)
 
     /**
      * Whether two stored rows are one payment. A payment SMS carries two times: when the bank sent it
      * (what a live SMS broadcast reports) and when the phone received it (what an inbox re-scan reads),
      * seconds apart, so a copy can't be recognised by its time alone. The same message text or UPI ref,
      * the same amount and direction, within [WINDOW_MS], is the same payment. Payments added by hand all
-     * read "Added by you", so for those only an identical time counts.
+     * read "Added by you", and a statement can list the same line twice, so for those only an identical time counts.
      */
     fun sameRecord(a: Transaction, b: Transaction): Boolean {
         if (a.type != b.type || a.amountPaise != b.amountPaise) return false
+        // Statements without times put equal payments on two accounts at the same made-up moment.
+        if (a.accountLast4 != null && b.accountLast4 != null && a.accountLast4 != b.accountLast4) return false
+        if (a.upiRef != null && b.upiRef != null && a.upiRef != b.upiRef) return false
         if (a.timestamp == b.timestamp) return true
         if (kotlin.math.abs(a.timestamp - b.timestamp) > WINDOW_MS) return false
         if (a.upiRef != null && a.upiRef == b.upiRef) return true
-        return a.source != TxnSource.MANUAL && b.source != TxnSource.MANUAL && a.rawText == b.rawText
+        val textIsUnique = listOf(a, b).none { it.source == TxnSource.MANUAL || it.source == TxnSource.STATEMENT }
+        return textIsUnique && a.rawText == b.rawText
     }
 
     /**
@@ -115,12 +129,7 @@ object Deduper {
 
     internal fun bankOf(t: Transaction): String? = bankOfSource(t.sourceApp)
 
-    internal fun bankOfSource(sourceApp: String): String? =
-        if (sourceApp.startsWith(BankStatement.SOURCE_PREFIX)) {
-            sourceApp.removePrefix(BankStatement.SOURCE_PREFIX).takeIf { it != BankStatement.UNKNOWN_BANK }
-        } else {
-            bankName(sourceApp)
-        }
+    internal fun bankOfSource(sourceApp: String): String? = bankName(sourceApp)
 
     /**
      * Whether a statement row and another row are on the same account. Matching account numbers decide it;

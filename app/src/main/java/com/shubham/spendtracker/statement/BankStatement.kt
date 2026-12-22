@@ -80,7 +80,9 @@ object StatementParser {
         for (r in headerRow + 1..sheet.lastRow) {
             val cells = sheet.rows[r] ?: continue
             val first = sheet.text(r, cells.keys.min())?.trim().orEmpty()
-            if (raws.isNotEmpty() && tableEnd.containsMatchIn(first)) {
+            // A payee wrapped onto its own row can start with "Total" ("TOTAL GAS AGENCY").
+            val wrappedPayee = r == lastUsed + 1 && cells.keys.all { it == cols[Role.NARRATION] } && wrappedTotal.containsMatchIn(first)
+            if (raws.isNotEmpty() && tableEnd.containsMatchIn(first) && !wrappedPayee) {
                 nonTxnRows += (r..sheet.lastRow).filter { sheet.rows[it] != null }
                 break
             }
@@ -145,11 +147,24 @@ object StatementParser {
         val holder = holderName(sheet, headerRow)
 
         // Oldest first, whichever way the bank lists them.
-        val reversed = raws.first().date > raws.last().date
+        // On a one-day statement only the balances tell.
+        fun fits(rows: List<Raw>) = rows.zipWithNext().count { (a, b) ->
+            a.balance != null && b.balance != null && b.type != null &&
+                a.balance + (if (b.type == TxnType.CREDIT) b.amount else -b.amount) == b.balance
+        }
+        val reversed = raws.first().date > raws.last().date ||
+            (raws.first().date == raws.last().date && fits(raws.reversed()) > fits(raws))
         val ordered = if (reversed) raws.reversed() else raws
-        // A total or a footer read as a date lands far from the rest: drop lines a year away from the middle.
-        val middle = ordered[ordered.size / 2].date
-        val kept = ordered.filter { abs(ChronoUnit.DAYS.between(middle, it.date)) <= 400 }
+        // A total or a footer read as a date lands far from the rest: keep the run of dates around the middle that
+        // has no gap of over a year in it. A statement covering several years is one such run.
+        val dates = ordered.map { it.date }.distinct().sorted()
+        val at = dates.indexOf(ordered.map { it.date }.sorted()[ordered.size / 2])
+        fun near(a: LocalDate, b: LocalDate) = abs(ChronoUnit.DAYS.between(a, b)) <= 400
+        var from = at
+        while (from > 0 && near(dates[from - 1], dates[from])) from--
+        var to = at
+        while (to < dates.lastIndex && near(dates[to], dates[to + 1])) to++
+        val kept = ordered.filter { it.date in dates[from]..dates[to] }
 
         val anyNegative = kept.any { it.negative }
         val lines = kept.mapIndexed { i, l ->
@@ -177,6 +192,7 @@ object StatementParser {
     private val title = Regex("""^(?:MR|MRS|MS|MISS|DR|M/S|SHRI|SMT|KUM)\.?\s+""", RegexOption.IGNORE_CASE)
     private val nameLabel = Regex("""^(?:account\s*holder(?:'?s)?\s*name|account\s*holder|account\s*name|a/c\s*name|customer\s*name|name)\s*[:\-]?\s*(.*)$""", RegexOption.IGNORE_CASE)
     private val tableEnd = Regex("""^\*{3,}|statement\s+summary|^opening\s+balance|^closing\s+balance|^total\b|^grand\s+total|end\s+of\s+statement""", RegexOption.IGNORE_CASE)
+    private val wrappedTotal = Regex("""^total\s+(?!debit|credit|withdraw|deposit|amount|balance|transaction|no\b|number|count|paid|in\b|out\b)[a-z]""", RegexOption.IGNORE_CASE)
     private val pageChrome = Regex("""\bpage\s+\d+\s+of\s+\d+\b|computer[- ]generated\s+statement|\b(?:tran(?:saction)?|txn|value|post(?:ing)?)?\s*date\b.*\b(?:debit|withdrawal|amount|credit|deposit)\b.*\bbalance\b""", RegexOption.IGNORE_CASE)
 
     private val fieldLabelWords = Regex("""\b(?:number|type|date|branch|address|ifsc|micr|nominee|scheme|account|holder|details|mobile|email|ckyc|helpline|code|flag)\b""", RegexOption.IGNORE_CASE)
@@ -229,6 +245,8 @@ object StatementParser {
             "value" in words && (has("date", "dt")) -> Role.VALUE_DATE
             has("balance", "bal") -> Role.BALANCE
             has("date", "dt") -> Role.DATE
+            // "Withdrawal (Dr)/ Deposit (Cr)", "Amount (Dr/Cr)": one column of amounts, each marked Dr or Cr.
+            has("dr", "debit") && has("cr", "credit") && has("amount", "amt", "withdrawal", "withdrawals", "deposit", "deposits") -> Role.AMOUNT
             (has("dr", "debit") && has("cr", "credit")) || l == "type" || l == "transaction type" || l == "txn type" || l == "cr dr" || l == "dr cr" -> Role.TYPE
             has("withdrawal", "withdrawals", "debit", "debits", "dr") || l.startsWith("paid out") || l.startsWith("money out") -> Role.DEBIT
             has("deposit", "deposits", "credit", "credits", "cr") || l.startsWith("paid in") || l.startsWith("money in") -> Role.CREDIT
@@ -297,8 +315,8 @@ internal object Amounts {
             val s = v.toString().trim()
             val upper = s.uppercase()
             val hint = when {
-                Regex("""\b(DR|DEBIT|D)\.?$""").containsMatchIn(upper) || upper.startsWith("DR ") -> TxnType.DEBIT
-                Regex("""\b(CR|CREDIT|C)\.?$""").containsMatchIn(upper) || upper.startsWith("CR ") -> TxnType.CREDIT
+                Regex("""(?:^|[^A-Z])(?:DR|DEBIT|D)[.)\s]*$""").containsMatchIn(upper) || upper.startsWith("DR ") -> TxnType.DEBIT
+                Regex("""(?:^|[^A-Z])(?:CR|CREDIT|C)[.)\s]*$""").containsMatchIn(upper) || upper.startsWith("CR ") -> TxnType.CREDIT
                 else -> null
             }
             val negative = s.startsWith("-") || (s.startsWith("(") && s.endsWith(")")) || Regex("""^(?:₹|RS\.?|INR)\s*-""").containsMatchIn(upper)
@@ -439,7 +457,8 @@ object Narration {
                 Reading(candidate?.ifBlank { null }, null, null)
             }
             upper.startsWith("POS ") -> Reading(posTime.find(n)?.groupValues?.get(1)?.trim(), null, null)
-            charges.containsMatchIn(n) && line.type == TxnType.DEBIT -> Reading("$bankLabel charges", null, "Bills & Recharge")
+            // A UPI payment's remark or payee may mention charges; the bank's own ones aren't UPI payments.
+            !upper.startsWith("UPI/") && charges.containsMatchIn(n) && line.type == TxnType.DEBIT -> Reading("$bankLabel charges", null, "Bills & Recharge")
             upper.startsWith("DEBIT CARD PUR ADJ") -> Reading("Card purchase adjustment", null, null)
             '/' in n -> slashed(n, line)
             " DR - " in upper -> Reading(n.substringBefore(" DR -").trim().ifBlank { null }, null, null)

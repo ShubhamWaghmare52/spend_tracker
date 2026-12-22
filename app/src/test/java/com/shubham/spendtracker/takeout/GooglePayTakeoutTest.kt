@@ -279,4 +279,30 @@ class GooglePayTakeoutTest {
         val entries = GooglePayTakeout.parse(csv, "transactions.csv")!!
         assertEquals(listOf("Airtel Payments Bank", "Wifi Router"), entries.map { it.name })
     }
+
+    @Test fun inInsideAPayeesNameDoesNotMakeItMoneyReceived() {
+        val csv = "Time,Amount,Description\n2026-11-02 10:00:00 IST,250.00,Paid ₹250 to Drive In Cafe\n"
+        assertEquals(TxnType.DEBIT, GooglePayTakeout.parse(csv, "transactions.csv")!!.single().type)
+    }
+
+    @Test fun aMadeUpStatementTimeIsNotMatchedToTheMinute() {
+        val noon = 1_793_600_000_000L
+        fun line(id: Long, ts: Long) = com.shubham.spendtracker.data.Transaction(
+            id, 5_000, TxnType.DEBIT, "shop$id.12345@ok", null, com.shubham.spendtracker.parser.TxnSource.STATEMENT, "Statement: SBI", ts, null, "Other",
+            "SBI statement, 2026-11-02: SHOP $id",
+        )
+        fun entry(name: String, ts: Long) = GooglePayTakeout.Entry(ts, 5_000, TxnType.DEBIT, name, null, null)
+        val pairs = TakeoutNames.match(listOf(entry("A", noon + 180_000), entry("B", noon + 6 * 3_600_000)), listOf(line(1, noon), line(2, noon + 1000)))
+        assertEquals(emptyList<Any>(), pairs)
+    }
+
+    @Test fun anUnreadableActivityPageDoesNotHideTheCsv() {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { z ->
+            fun put(name: String, text: String) { z.putNextEntry(java.util.zip.ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry() }
+            put("Takeout/Google Pay/My Activity/My Activity.html", "<div class=\"outer-cell\">&#x110000; ?</div>")
+            put("Takeout/Google Pay/transactions.csv", "Time,Amount,Description\n2026-11-02 10:00:00 IST,250.00,Paid ₹250 to Swiggy\n")
+        }
+        assertEquals("Swiggy", GooglePayTakeout.read(out.toByteArray(), "takeout.zip").single().name)
+    }
 }

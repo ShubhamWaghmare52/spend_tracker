@@ -2,6 +2,8 @@ package com.shubham.spendtracker.ui
 
 import com.shubham.spendtracker.parser.bankName
 import com.shubham.spendtracker.parser.sourceLabel
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
@@ -106,7 +109,8 @@ fun TransactionsScreen(
     val tagFilters = remember(txns) { txns.flatMap { it.tagList }.distinctBy { it.lowercase() }.sorted().map { "#$it" } }
     val filtered = remember(txns, query, filter, accountFilter, sortByAmount, dateCode) {
         val q = query.trim()
-        val hasDigits = q.any(Char::isDigit)
+        // Only a search that is an amount looks at amounts: "zepto 2" isn't every payment with a 2 in it.
+        val amount = q.filterNot { it == ',' || it == '₹' || it == ' ' }.takeIf { a -> a.any(Char::isDigit) && a.all { it.isDigit() || it == '.' } }
         val window = dateFilter.window()
         val list = txns.filter { t ->
             if (window != null && t.timestamp !in window) return@filter false
@@ -124,10 +128,8 @@ fun TransactionsScreen(
             if (q.isEmpty()) return@filter true
             val textMatch = listOfNotNull(t.merchant, payeeName(t.merchant), t.category, sourceLabel(t.sourceApp), t.upiRef, t.note, t.tags, t.accountLast4)
                 .any { it.contains(q, ignoreCase = true) }
-            val amountMatch = hasDigits && (
-                (t.amountPaise / 100).toString().contains(q.filter(Char::isDigit).ifEmpty { "\u0000" }) ||
-                    formatRupees(t.amountPaise, maskable = false).contains(q, ignoreCase = true)
-                )
+            val amountMatch = amount != null &&
+                t.amountPaise.toBigDecimal().movePointLeft(2).setScale(2).toPlainString().let { amount in (if ('.' in amount) it else it.substringBefore('.')) }
             textMatch || amountMatch
         }
         if (sortByAmount) list.sortedByDescending { it.amountPaise } else list
@@ -263,21 +265,25 @@ fun TransactionsScreen(
         }
 
         if (sortByAmount && filtered.isNotEmpty()) {
-            item(key = "sortedByAmount") {
+            // A row per item: "All time" can be thousands of payments, too many to lay out at once.
+            itemsIndexed(filtered, key = { _, t -> "a${t.id}" }) { i, t ->
+                val first = i == 0
+                val last = i == filtered.lastIndex
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(
+                        topStart = if (first) 24.dp else 0.dp, topEnd = if (first) 24.dp else 0.dp,
+                        bottomStart = if (last) 24.dp else 0.dp, bottomEnd = if (last) 24.dp else 0.dp,
+                    ),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (first) 8.dp else 0.dp, bottom = if (last) 8.dp else 0.dp),
                 ) {
-                    Column(Modifier.padding(vertical = 4.dp)) {
-                        filtered.forEachIndexed { i, t ->
-                            TxnRow(t, onClick = { detailId = t.id }, showDay = true, selected = twoPane && t.id == detailId)
-                            if (i < filtered.lastIndex) {
-                                HorizontalDivider(
-                                    Modifier.padding(start = 70.dp, end = 16.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                )
-                            }
+                    Column(Modifier.padding(top = if (first) 4.dp else 0.dp, bottom = if (last) 4.dp else 0.dp)) {
+                        TxnRow(t, onClick = { detailId = t.id }, showDay = true, selected = twoPane && t.id == detailId)
+                        if (!last) {
+                            HorizontalDivider(
+                                Modifier.padding(start = 70.dp, end = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            )
                         }
                     }
                 }
@@ -523,7 +529,7 @@ private fun FilterSheet(
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
             Text("Show only", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(16.dp))
             Text("Sort", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)

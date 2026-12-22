@@ -73,4 +73,13 @@ class SplitSuggestionsTest {
         assertEquals(1, found.size)
         assertEquals(a.id, found.single().payment.id)
     }
+
+    @Test fun creditsThatAlreadyPaidAShareBackArentSuggestedAgain() {
+        val a = bill(ts = now - 6 * day)
+        val b = bill(ts = now - 5 * day, merchant = "district.movies@icici")
+        val c1 = credit(49_167, "a@okaxis", a.timestamp + day)
+        val c2 = credit(49_167, "Pranav Bhosale", a.timestamp + day + 1)
+        val recorded = listOf(c1, c2).map { Split(txnId = a.id, person = it.merchant!!, sharePaise = it.amountPaise, settledAt = it.timestamp) }
+        assertTrue(SplitSuggestions.find(listOf(a, b, c1, c2), recorded, now).isEmpty())
+    }
 }

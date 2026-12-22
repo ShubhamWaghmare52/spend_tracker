@@ -53,7 +53,9 @@ object DailyLimit {
         if (level.ordinal <= alreadySent) return
         p.edit().putString(KEY_ALERT_DAY, today).putInt(KEY_ALERT_LEVEL, level.ordinal).apply()
 
-        val (title, text) = if (level == Level.OVER) {
+        val (title, text) = if (spent == limit) {
+            "Daily limit reached" to "You've spent your whole ${formatRupeesShort(limit, maskable = false)} limit for today."
+        } else if (level == Level.OVER) {
             "Daily limit crossed" to "You've spent ${formatRupeesShort(spent, maskable = false)} today, ${formatRupeesShort(spent - limit, maskable = false)} over your ${formatRupeesShort(limit, maskable = false)} limit."
         } else {
             "Close to your daily limit" to "${formatRupeesShort(spent, maskable = false)} of ${formatRupeesShort(limit, maskable = false)} spent today. ${formatRupeesShort(limit - spent, maskable = false)} left."

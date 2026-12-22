@@ -27,4 +27,8 @@ class WidgetContentTest {
         assertEquals("₹••••", w.amount)
         assertEquals(0f, w.fraction)
     }
+
+    @Test fun exactlyAtTheLimitReadsAsReached() {
+        assertEquals("₹500 limit reached", WidgetContent.of(50_000, 50_000, appLock = false, hideAmounts = false).detail)
+    }
 }

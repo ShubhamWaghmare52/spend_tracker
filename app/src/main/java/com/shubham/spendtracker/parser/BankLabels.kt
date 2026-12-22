@@ -33,7 +33,9 @@ fun sourceLabel(sourceApp: String): String =
 /** The bank behind a source like "JK-BOBSMS-S + Google Pay" ("Bank of Baroda"); null for app-only sources. */
 fun bankName(sourceApp: String): String? =
     sourceApp.split(" + ").firstNotNullOfOrNull { part ->
-        if (part.startsWith(STATEMENT_PREFIX)) return@firstNotNullOfOrNull part.removePrefix(STATEMENT_PREFIX)
+        if (part.startsWith(STATEMENT_PREFIX)) {
+            return@firstNotNullOfOrNull part.removePrefix(STATEMENT_PREFIX).takeIf { it != BankStatement.UNKNOWN_BANK }
+        }
         val code = dltSender.find(part.trim())?.groupValues?.get(1) ?: return@firstNotNullOfOrNull null
         bankCodes.firstOrNull { code.contains(it.first) }?.second
     }

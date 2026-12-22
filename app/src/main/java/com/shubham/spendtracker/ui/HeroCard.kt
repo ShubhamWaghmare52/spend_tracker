@@ -97,7 +97,7 @@ fun HeroCard(
                     val up = diff > 0
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            (if (up) "▲ " else "▼ ") + formatRupeesShort(abs(diff)),
+                            if (diff == 0L) "=" else (if (up) "▲ " else "▼ ") + formatRupeesShort(abs(diff)),
                             Modifier
                                 .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
                                 .padding(horizontal = 10.dp, vertical = 3.dp),
@@ -106,7 +106,7 @@ fun HeroCard(
                             style = MaterialTheme.typography.labelLarge,
                         )
                         Text(
-                            "${if (up) "more" else "less"} than $previousNoun",
+                            if (diff == 0L) "same as $previousNoun" else "${if (up) "more" else "less"} than $previousNoun",
                             color = OnBrandMuted,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -173,12 +173,12 @@ private fun LimitRing(spent: Long, limit: Long, pace: Float?, period: Period, fi
                 if (limit > 0) {
                     val over = level == DailyLimit.Level.OVER
                     Text(
-                        formatRupeesShort(if (over) spent - limit else limit - spent),
+                        formatRupeesShort(if (spent > limit) spent - limit else limit - spent),
                         color = if (over) BrandCoral else OnBrand,
                         fontWeight = FontWeight.SemiBold,
                         style = MaterialTheme.typography.titleSmall,
                     )
-                    Text(if (over) "over" else "left", color = OnBrandMuted, style = MaterialTheme.typography.labelSmall)
+                    Text(if (spent > limit) "over" else "left", color = OnBrandMuted, style = MaterialTheme.typography.labelSmall)
                 } else {
                     Text(
                         "Set\nlimit",

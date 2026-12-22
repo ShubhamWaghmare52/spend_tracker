@@ -254,6 +254,9 @@ object HtmlTableReader {
             .replace(Regex("""<[^>]+>"""), "")
             .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
             .replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
-            .replace(Regex("""&#(\d+);""")) { m -> m.groupValues[1].toIntOrNull()?.let { String(Character.toChars(it)) } ?: "" }
+            .replace(Regex("""&#([xX]?)([0-9a-fA-F]+);""")) { m ->
+                m.groupValues[2].toIntOrNull(if (m.groupValues[1].isEmpty()) 10 else 16)
+                    ?.takeIf(Character::isValidCodePoint)?.let { String(Character.toChars(it)) } ?: ""
+            }
             .replace(Regex("""\s+"""), " ").trim()
 }

@@ -69,6 +69,8 @@ class TransactionRepository(private val dao: TransactionDao) {
             val merged = Deduper.merge(dup, parsed)
             if (merged != dup) dao.update(merged)
             Deduper.learnedName(dup, parsed)?.let { (vpa, name) -> learnPayee(vpa, name) }
+            // Bank of Baroda's credit SMS doesn't name the payer; the UPI app's notification merged into it does.
+            if (settleSplits && merged.type == TxnType.CREDIT && merged.merchant != dup.merchant) settleFromCredit(merged)
             null
         } else {
             insertNew(parsed)
@@ -80,6 +82,8 @@ class TransactionRepository(private val dao: TransactionDao) {
 
     /** A friend paying back by UPI settles their outstanding share(s) of payments made before it. */
     private suspend fun settleFromCredit(credit: Transaction) {
+        // One payment settles once, however many messages report it.
+        if (dao.allSplits().any { it.settledAt == credit.timestamp }) return
         SplitMatcher.settledBy(credit, dao.outstandingSplits(until = credit.timestamp))
             .forEach { dao.updateSplit(it.copy(settledAt = credit.timestamp)) }
     }
@@ -203,7 +207,8 @@ class TransactionRepository(private val dao: TransactionDao) {
                 matchingIds.chunked(500).forEach { dao.setCategoryForIds(it, category) }
             }
         } else {
-            dao.update(txn.copy(category = category))
+            // Only the category: [txn] is the screen's copy and may be older than the stored row.
+            dao.setCategoryForIds(listOf(txn.id), category)
         }
     }
 
@@ -239,11 +244,11 @@ class TransactionRepository(private val dao: TransactionDao) {
     }
 
     /**
-     * A category the user picked for a payment with no usable payee name isn't remembered per merchant
-     * (see [setCategory]), so a re-import would put the payment back in its automatic category.
+     * A category the user picked for money received, or for a payment with no usable payee name, isn't
+     * remembered per merchant (see [setCategory]), so a re-import would put it back in its automatic category.
      */
     private fun hasPickedCategoryOfItsOwn(row: Transaction) =
-        Categorizer.merchantKey(row.merchant) == null &&
+        (row.type == TxnType.CREDIT || Categorizer.merchantKey(row.merchant) == null) &&
             row.category != Categorizer.categorize(row.type, row.merchant, row.rawText)
 
     /**
@@ -259,7 +264,16 @@ class TransactionRepository(private val dao: TransactionDao) {
             val parsed = NotificationParser.parseText(row.sourceApp, row.rawText, row.timestamp)
             if (parsed != null && parsed.type == row.type && parsed.amountPaise == row.amountPaise && parsed.merchant == row.merchant) continue
             dao.delete(row)
-            parsed?.let { ingestLocked(it, settleSplits = false) }
+            val again = parsed?.let { ingestLocked(it, settleSplits = false) }
+            // What the notification can't give back: a category picked for this payment, and details a statement filled in.
+            if (again != null) {
+                val kept = again.copy(
+                    category = if (again.type == row.type && hasPickedCategoryOfItsOwn(row)) row.category else again.category,
+                    accountLast4 = again.accountLast4 ?: row.accountLast4,
+                    upiRef = again.upiRef ?: row.upiRef,
+                )
+                if (kept != again) dao.update(kept)
+            }
             changed++
         }
         changed
@@ -273,8 +287,10 @@ class TransactionRepository(private val dao: TransactionDao) {
         val withSplits = dao.all().filter { dao.splitsFor(it.id).isNotEmpty() }.map { it.id }.toSet()
         val pairs = Deduper.copies(dao.all()) { it.id in withSplits }
         var count = 0
-        for ((kept, removed) in pairs) {
+        val pooled = mutableMapOf<Long, Transaction>() // a payment can have several copies, each with a detail to add
+        for ((original, removed) in pairs) {
             if (removed.id in withSplits) continue
+            val kept = pooled[original.id] ?: original
             // A copy without the user's details may still hold the friendlier merchant or the account.
             val filled = kept.copy(
                 merchant = kept.merchant ?: removed.merchant,
@@ -284,6 +300,7 @@ class TransactionRepository(private val dao: TransactionDao) {
                 tags = kept.tags ?: removed.tags,
             )
             if (filled != kept) dao.update(filled)
+            pooled[original.id] = filled
             dao.delete(removed)
             count++
         }
@@ -292,7 +309,7 @@ class TransactionRepository(private val dao: TransactionDao) {
 
     /**
      * Files debits still in "Other" that the current rules now recognise (after the rules learned new shops).
-     * "Other" is never a choice the user makes, so nothing they picked is touched. Returns how many moved.
+     * Merchants the user filed under "Other" themselves stay there. Returns how many moved.
      */
     suspend fun recategoriseOther(): Int = ingestLock.withLock {
         val own = ownPayees()
@@ -301,6 +318,7 @@ class TransactionRepository(private val dao: TransactionDao) {
             if (row.type != TxnType.DEBIT) continue
             val now = Categorizer.categorize(row.type, row.merchant, row.rawText, own)
             if (now != Categorizer.OTHER) {
+                if (Categorizer.merchantKey(row.merchant)?.let { dao.merchantCategory(it) } == Categorizer.OTHER) continue
                 dao.update(row.copy(category = now))
                 changed++
             }
@@ -337,10 +355,11 @@ class TransactionRepository(private val dao: TransactionDao) {
     /**
      * Cleans up broken statement rows left by pre-fix PDF imports (flipped debit/credit or unknown-bank
      * duplicates sharing the same account and UPI ref) and restores categories on payments that were
-     * falsely marked [Categorizer.SELF] because of them. Rows about to be removed go to [backUpRemoved] first.
+     * falsely marked [Categorizer.SELF] because of them. Rows about to be removed go to [backUpRemoved] first; if it
+     * returns false (no copy could be saved), none are removed. Rows split with friends always stay.
      * Returns how many rows were repaired or removed.
      */
-    suspend fun repairStatementSelfTransfers(backUpRemoved: suspend (List<Transaction>) -> Unit = {}): Int = ingestLock.withLock {
+    suspend fun repairStatementSelfTransfers(backUpRemoved: suspend (List<Transaction>) -> Boolean = { true }): Int = ingestLock.withLock {
         val all = dao.all()
         val accounts = Deduper.AccountBook.of(all)
         val toDelete = linkedSetOf<Transaction>()
@@ -394,11 +413,10 @@ class TransactionRepository(private val dao: TransactionDao) {
             }
         }
 
-        if (toDelete.isNotEmpty()) {
-            // Saved first, so nothing this cleanup removes is lost for good.
-            backUpRemoved(toDelete.toList())
-            dao.deleteAll(toDelete.toList())
-        }
+        val withSplits = dao.allSplits().map { it.txnId }.toSet()
+        toDelete.removeAll { it.id in withSplits }
+        // Saved first, so nothing this cleanup removes is lost for good.
+        if (toDelete.isNotEmpty() && backUpRemoved(toDelete.toList())) dao.deleteAll(toDelete.toList()) else toDelete.clear()
 
         return toDelete.size + restoreFalseSelfTransfersLocked()
     }
@@ -422,6 +440,8 @@ class TransactionRepository(private val dao: TransactionDao) {
                 r.source == TxnSource.MANUAL -> true
                 r.merchant == null -> true
                 r.source == TxnSource.STATEMENT && r.type == TxnType.CREDIT -> true
+                // Pairs are only ever made by UPI ref, so without one the user filed this credit themselves.
+                r.type == TxnType.CREDIT && r.upiRef == null -> true
                 r.type == TxnType.DEBIT && Categorizer.merchantKey(r.merchant)?.let { dao.merchantCategory(it) } == Categorizer.SELF -> true
                 else -> false
             }
@@ -519,12 +539,16 @@ class TransactionRepository(private val dao: TransactionDao) {
      * Learns payee names from payments already merged with a UPI app's notification, or renamed from a
      * UPI ID on SMS/statements, and names every other payment to those IDs. For history recorded before
      * names were learned or restored from backup. Returns how many names are known.
+     *
+     * [inferRenames]: also take a stored name that differs from what the message reads as now for the user's
+     * rename. Only right for rows from a backup, or from before renames were remembered: otherwise a name an
+     * older parser misread would be kept as if the user had chosen it.
      */
-    suspend fun learnPayeeNamesFromHistory(): Int = ingestLock.withLock {
-        learnPayeeNamesLocked()
+    suspend fun learnPayeeNamesFromHistory(inferRenames: Boolean = false): Int = ingestLock.withLock {
+        learnPayeeNamesLocked(inferRenames)
     }
 
-    private suspend fun learnPayeeNamesLocked(): Int {
+    private suspend fun learnPayeeNamesLocked(inferRenames: Boolean): Int {
         for (row in dao.all()) {
             val merchant = row.merchant ?: continue
             if ('@' in merchant) continue
@@ -546,7 +570,7 @@ class TransactionRepository(private val dao: TransactionDao) {
             pair?.let { (id, name) -> if (dao.payeeName(id) == null) dao.savePayeeName(PayeeName(id, name)) }
             // A name the user gave a merchant with no UPI ID (a backup keeps the new name, not the rule).
             // Merged rows are left out: their name comes from the UPI app's notification, not from the user.
-            rawPayee?.trim()?.takeIf { " + " !in row.sourceApp && '@' !in it && !it.equals(merchant.trim(), ignoreCase = true) }
+            rawPayee?.trim()?.takeIf { inferRenames && " + " !in row.sourceApp && '@' !in it && !it.equals(merchant.trim(), ignoreCase = true) }
                 ?.let { Categorizer.merchantKey(it) }
                 ?.let { key -> if (dao.merchantAlias(key) == null) dao.saveMerchantAlias(MerchantAlias(key, merchant.trim())) }
         }
@@ -620,9 +644,11 @@ class TransactionRepository(private val dao: TransactionDao) {
      */
     suspend fun importStatement(
         statement: BankStatement,
-        backUpRemoved: suspend (List<Transaction>) -> Unit = {},
+        backUpRemoved: suspend (List<Transaction>) -> Boolean = { true },
     ): StatementImport.Plan = ingestLock.withLock {
-        val plan = StatementImport.plan(statement, dao.all())
+        // A row the user split with friends stays even when it looks stale: its shares would lose their payment.
+        val withSplits = dao.allSplits().map { it.txnId }.toSet()
+        val plan = StatementImport.plan(statement, dao.all()).let { p -> p.copy(stale = p.stale.filter { it.id !in withSplits }) }
         val known = knownPayeeIds(dao.all())
         for (e in plan.enrich) {
             // A cut-off UPI ID on the statement becomes the full ID, or the name a UPI app gave it.
@@ -636,6 +662,7 @@ class TransactionRepository(private val dao: TransactionDao) {
         }
         resolveTruncatedPayeesLocked()
         val copies = removeStatementCopiesLocked(backUpRemoved, alsoRemove = plan.stale)
+        if (copies == 0) return@withLock plan.copy(stale = emptyList()) // nothing to clean up, or no safety copy could be saved
         if (plan.stale.isNotEmpty()) restoreFalseSelfTransfersLocked()
         plan.copy(removedCopies = copies - plan.stale.size)
     }
@@ -644,13 +671,14 @@ class TransactionRepository(private val dao: TransactionDao) {
      * Removes statement rows that repeat a payment already recorded from an SMS or a UPI app: the same UPI ref,
      * direction and amount on the same account. The SMS/app row is kept (it has the live time and payee name)
      * and takes over the statement row's note, tags and category if it had none of its own. Statement rows with
-     * splits are left alone. Rows go to [backUpRemoved] before they're deleted. Returns how many were removed.
+     * splits are left alone. Rows go to [backUpRemoved] before they're deleted, and stay if it returns false.
+     * Returns how many were removed.
      */
-    suspend fun removeStatementCopies(backUpRemoved: suspend (List<Transaction>) -> Unit = {}): Int =
+    suspend fun removeStatementCopies(backUpRemoved: suspend (List<Transaction>) -> Boolean = { true }): Int =
         ingestLock.withLock { removeStatementCopiesLocked(backUpRemoved) }
 
     private suspend fun removeStatementCopiesLocked(
-        backUpRemoved: suspend (List<Transaction>) -> Unit,
+        backUpRemoved: suspend (List<Transaction>) -> Boolean,
         alsoRemove: List<Transaction> = emptyList(),
     ): Int {
         val remove = alsoRemove.toMutableList()
@@ -676,7 +704,7 @@ class TransactionRepository(private val dao: TransactionDao) {
             }
         }
         if (remove.isEmpty()) return 0
-        backUpRemoved(remove)
+        if (!backUpRemoved(remove)) return 0
         keepUpdates.forEach { (id, updated) -> if (byId[id] != updated) dao.update(updated) }
         dao.deleteAll(remove)
         return remove.size
@@ -730,34 +758,50 @@ class TransactionRepository(private val dao: TransactionDao) {
     /**
      * Restores rows from a backup, skipping ones already present: the same payment, even when the inbox
      * re-scan recorded it with the phone's receive time and the backup has the bank's send time.
-     * Categories the user picked are remembered for their merchants. Returns how many were added.
+     * A payment already here takes the backup's note, tags, splits and picked category where it has none.
+     * Categories picked in the backup are remembered for merchants with none now. Returns how many were added.
      */
     suspend fun importBackup(backup: List<CsvBackup.Row>): Int = ingestLock.withLock {
         var added = 0
         val restoredRefs = mutableSetOf<String>()
+        val chosenNow = mutableMapOf<String, Boolean>() // merchants with a category picked on this phone before the restore
+        suspend fun isChosen(key: String) = chosenNow.getOrPut(key) { dao.merchantCategory(key) != null }
+        fun isPicked(t: Transaction) = t.category != Categorizer.categorize(t.type, t.merchant, t.rawText)
+        // "Other" in a backup is usually a payment nobody sorted, or one the rules didn't know yet.
+        suspend fun remember(row: Transaction) {
+            if (row.type != TxnType.DEBIT || row.category == Categorizer.OTHER || !isPicked(row)) return
+            // With a UPI ref, Self transfer may come from pairing it with its other half or its refund, not from the user.
+            if (row.category == Categorizer.SELF && row.upiRef != null) return
+            val key = Categorizer.merchantKey(row.merchant) ?: return
+            if (!isChosen(key)) dao.saveMerchantCategory(MerchantCategory(key, row.category))
+        }
         for ((row, splits) in backup) {
             val near = dao.candidates(row.timestamp - Deduper.WINDOW_MS, row.timestamp + Deduper.WINDOW_MS, row.upiRef)
-            val existing = near.firstOrNull { it.timestamp == row.timestamp && it.amountPaise == row.amountPaise && it.type == row.type }
+            val existing = near.firstOrNull { it.timestamp == row.timestamp && Deduper.sameRecord(it, row) }
                 ?: near.firstOrNull { Deduper.sameRecord(it, row) }
             if (existing != null) {
                 // Already here: bring back its splits if it has none (backups before 1.8 didn't keep them).
                 if (splits.isNotEmpty() && dao.splitsFor(existing.id).isEmpty()) dao.insertSplits(splits.map { it.copy(txnId = existing.id) })
+                val chosenHere = isPicked(existing) ||
+                    (existing.type == TxnType.DEBIT && Categorizer.merchantKey(existing.merchant)?.let { isChosen(it) } == true)
+                val filled = existing.copy(
+                    note = existing.note ?: row.note,
+                    tags = existing.tags ?: row.tags,
+                    category = if (!chosenHere && row.category != Categorizer.OTHER && isPicked(row)) row.category else existing.category,
+                )
+                if (filled != existing) dao.update(filled)
+                remember(row)
                 continue
             }
             val id = dao.insert(row.copy(id = 0))
             if (splits.isNotEmpty()) dao.insertSplits(splits.map { it.copy(txnId = id) })
             row.upiRef?.let(restoredRefs::add)
             added++
-            if (row.type == TxnType.DEBIT) {
-                val key = Categorizer.merchantKey(row.merchant) ?: continue
-                if (row.category != Categorizer.categorize(row.type, row.merchant, row.rawText)) {
-                    dao.saveMerchantCategory(MerchantCategory(key, row.category))
-                }
-            }
+            remember(row)
         }
         if (added > 0) {
             restoredRefs.forEach { linkSelfTransfer(it) }
-            learnPayeeNamesLocked()
+            learnPayeeNamesLocked(inferRenames = true)
         }
         added
     }

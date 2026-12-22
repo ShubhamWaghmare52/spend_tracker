@@ -25,6 +25,7 @@ data class WidgetContent(
             val level = DailyLimit.level(spentPaise, limitPaise)
             val detail = when {
                 limitPaise <= 0 -> "Set a daily limit in the app"
+                spentPaise == limitPaise -> "${rupees(limitPaise)} limit reached"
                 level == DailyLimit.Level.OVER -> "${rupees(spentPaise - limitPaise)} over your ${rupees(limitPaise)} limit"
                 else -> "${rupees(limitPaise - spentPaise)} left of ${rupees(limitPaise)}"
             }

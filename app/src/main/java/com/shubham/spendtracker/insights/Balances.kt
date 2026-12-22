@@ -203,7 +203,12 @@ object Balances {
 
     // Payments the user added carry the account's bank by name; everything else by its SMS sender.
     private fun bankOf(t: Transaction): String? =
-        if (t.source == TxnSource.MANUAL) t.sourceApp.takeIf { it != ManualPayment.SOURCE } else bankName(t.sourceApp)
+        if (t.source == TxnSource.MANUAL) {
+            // "Added by you + JD-BOBSMS-S" once the bank's SMS for it has arrived.
+            t.sourceApp.substringBefore(" + ").takeIf { it != ManualPayment.SOURCE } ?: bankName(t.sourceApp)
+        } else {
+            bankName(t.sourceApp)
+        }
 
     /**
      * [bankOf], plus the bank of a payment that names only its account: a UPI app's notification that a statement

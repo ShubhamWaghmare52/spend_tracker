@@ -297,7 +297,7 @@ class TransactionRepositoryTest {
         dao.insert(row(2000, TxnType.DEBIT, "Tea", "1319", TxnSource.STATEMENT, "Statement: Bank", day + 1_000))
         dao.insert(row(2000, TxnType.DEBIT, "Tea", "1319", TxnSource.STATEMENT, "Statement: Bank", day + 2_000))
         var backedUp: List<Transaction> = emptyList()
-        repo.repairStatementSelfTransfers { backedUp = it }
+        repo.repairStatementSelfTransfers { backedUp = it; true }
         assertEquals(1, backedUp.size)
         assertEquals(2, repo.allOnce().size)
     }
@@ -333,7 +333,7 @@ class TransactionRepositoryTest {
         dao.insert(sms); val copyId = dao.insert(copy); dao.insert(otherHalf)
         dao.updateNote(copyId, "from Vajresh", null)
         var backedUp: List<Transaction> = emptyList()
-        assertEquals(1, repo.removeStatementCopies { backedUp = it })
+        assertEquals(1, repo.removeStatementCopies { backedUp = it; true })
         assertEquals(listOf(copyId), backedUp.map { it.id })
         val left = repo.allOnce()
         assertEquals(2, left.size)
@@ -357,7 +357,7 @@ class TransactionRepositoryTest {
         val otherAccount = dao.insert(stmtRow(TxnType.CREDIT, "4842", ts).copy(upiRef = "1", sourceApp = "Statement: HDFC Bank"))
         val otherDay = dao.insert(stmtRow(TxnType.CREDIT, "1319", ts + 3 * 86_400_000L).copy(upiRef = "2"))
         var backedUp: List<Transaction> = emptyList()
-        val plan = repo.importStatement(statement) { backedUp = it }
+        val plan = repo.importStatement(statement) { backedUp = it; true }
         assertEquals(0, plan.add.size)
         assertEquals(listOf(phantom), plan.stale.map { it.id })
         assertEquals(listOf(phantom), backedUp.map { it.id })
@@ -524,7 +524,7 @@ class TransactionRepositoryTest {
         repo.ingest(ParsedTxn(20000, TxnType.DEBIT, "CAFE COFFEE DAY LTD", "1319", "650000000111", ts, TxnSource.SMS, "JD-BOBSMS-S", rawSms))
         repo.ingest(parsed(20000, TxnType.DEBIT, "Cafe", last4 = null, upiRef = null, ts = ts + 5_000, source = TxnSource.NOTIFICATION, sourceApp = "Google Pay"))
         repo.ingest(parsed(9900, merchant = "SHRI SAI TRAVELS", ts = ts + 86_400_000L, sourceApp = "JD-BOBSMS-S"))
-        repo.learnPayeeNamesFromHistory()
+        repo.learnPayeeNamesFromHistory(inferRenames = true)
         assertEquals(emptyList<MerchantAlias>(), db.transactions().merchantAliases())
     }
 
@@ -550,5 +550,94 @@ class TransactionRepositoryTest {
         } finally {
             freshDb.close()
         }
+    }
+
+    private suspend fun dinnerOwedBy(vararg people: String): Transaction {
+        val dinner = repo.ingest(parsed(100_000, merchant = "Cafe Leopold", ts = 1_000_000L))!!
+        repo.split(dinner, people.toList())
+        return dinner
+    }
+
+    // Bank of Baroda's credit SMS doesn't say who paid; Google Pay's notification, seconds later, does.
+    @Test fun aFriendsShareIsSettledWhenTheirNameArrivesAfterTheBanksSms() = runBlocking {
+        val dinner = dinnerOwedBy("Rahul")
+        val sms = parsed(50_000, TxnType.CREDIT, null, upiRef = "650000000222", ts = 9_000_000L, sourceApp = "JK-BOBSMS-S")
+        val app = parsed(50_000, TxnType.CREDIT, "Rahul Sharma", last4 = null, ts = 9_002_000L, source = TxnSource.NOTIFICATION, sourceApp = "Google Pay")
+        repo.ingest(sms)
+        assertEquals(null, db.transactions().splitsFor(dinner.id).single().settledAt)
+        assertEquals(null, repo.ingest(app)) // merged
+        assertEquals(9_000_000L, db.transactions().splitsFor(dinner.id).single().settledAt)
+    }
+
+    @Test fun oneCreditSettlesOneShareEvenWhenItsReportedTwice() = runBlocking {
+        val dinner = dinnerOwedBy("Rahul")
+        val lunch = repo.ingest(parsed(100_000, merchant = "Vaishali", ts = 2_000_000L))!!
+        repo.split(lunch, listOf("Rahul"))
+        repo.ingest(parsed(50_000, TxnType.CREDIT, "rahul.s@okaxis", upiRef = "650000000223", ts = 9_000_000L))
+        repo.ingest(parsed(50_000, TxnType.CREDIT, "Rahul Sharma", last4 = null, ts = 9_002_000L, source = TxnSource.NOTIFICATION, sourceApp = "Google Pay"))
+        assertEquals(1, (db.transactions().splitsFor(dinner.id) + db.transactions().splitsFor(lunch.id)).count { it.settledAt != null })
+    }
+
+    @Test fun rereadingOldMessagesDoesntSettleSharesOnMergeEither() = runBlocking {
+        val dinner = dinnerOwedBy("Rahul")
+        repo.ingest(parsed(50_000, TxnType.CREDIT, null, ts = 9_000_000L), settleSplits = false)
+        repo.ingest(parsed(50_000, TxnType.CREDIT, "Rahul Sharma", last4 = null, ts = 9_002_000L, source = TxnSource.NOTIFICATION, sourceApp = "Google Pay"), settleSplits = false)
+        assertEquals(null, db.transactions().splitsFor(dinner.id).single().settledAt)
+    }
+
+    @Test fun aSecondEqualPaymentWithItsOwnReferenceIsKept() = runBlocking {
+        // Two ₹20 teas in a minute, the app's notification for the first one only.
+        repo.ingest(parsed(2_000, merchant = "Tea Stall", last4 = null, ts = 1_000_000L, source = TxnSource.NOTIFICATION, sourceApp = "Google Pay"))
+        repo.ingest(parsed(2_000, merchant = "tea@okaxis", upiRef = "650000000331", ts = 1_005_000L))
+        repo.ingest(parsed(2_000, merchant = "tea@okaxis", upiRef = "650000000332", ts = 1_060_000L))
+        assertEquals(listOf("650000000331", "650000000332"), repo.allOnce().map { it.upiRef })
+    }
+
+    @Test fun aCategoryPickedForANamedCreditSurvivesAReScan() = runBlocking {
+        val gift = repo.ingest(parsed(50_000, TxnType.CREDIT, "Rahul Sharma", ts = 9_000_000L))!!
+        repo.setCategory(gift, Categorizer.SELF)
+        repo.clearSmsImports(0L)
+        assertEquals(Categorizer.SELF, repo.allOnce().single().category)
+    }
+
+    @Test fun otherPickedByTheUserIsLeftAlone() = runBlocking {
+        val shop = repo.ingest(parsed(50_000, merchant = "Swiggy", ts = 9_000_000L))!!
+        repo.setCategory(shop, Categorizer.OTHER)
+        assertEquals(0, repo.recategoriseOther())
+        assertEquals(Categorizer.OTHER, repo.allOnce().single().category)
+    }
+
+    @Test fun reimportingAStatementNeverLeavesASplitWithoutItsPayment() = runBlocking {
+        val day = LocalDate.of(2026, 11, 2)
+        fun statement(vararg lines: StatementLine) = BankStatement("Bank of Baroda", "1319", null, lines.toList())
+        val dinner = StatementLine(day, "PRCR/CAFE LEOPOLD/MUMBAI", null, 100_000, TxnType.DEBIT, null)
+        val other = StatementLine(day, "PRCR/DMART/PUNE", null, 70_000, TxnType.DEBIT, null)
+        repo.importStatement(statement(dinner, other))
+        val row = repo.allOnce().first { it.amountPaise == 100_000L }
+        repo.split(row, listOf("Rahul"))
+        // A later export words the same line differently and with another amount, so it no longer matches.
+        repo.importStatement(statement(dinner.copy(narration = "PRCR/CAFE LEO/MUM", amountPaise = 100_500), other))
+        val ids = repo.allOnce().map { it.id }.toSet()
+        assertEquals(emptyList<Split>(), db.transactions().allSplits().filter { it.txnId !in ids })
+        assertEquals(1, db.transactions().allSplits().size)
+    }
+
+    @Test fun aBetterParsersNameIsntTakenForAnOldRename() = runBlocking {
+        val note = com.shubham.spendtracker.parser.NotificationParser.parseText("Google Pay", "Paid ₹500 to SHRI GANESH TRAVELS", 1_000L)!!
+        db.transactions().insert(repo.ingest(note)!!.copy(id = 0, timestamp = 500_000_000L, merchant = "GANESH misread"))
+        repo.learnPayeeNamesFromHistory()
+        assertEquals(emptyList<MerchantAlias>(), db.transactions().merchantAliases())
+    }
+
+    @Test fun aSelfTransferPickedForANamedCreditSurvivesAStatementCleanup() = runBlocking {
+        val day = LocalDate.of(2026, 11, 2)
+        fun statement(line: StatementLine) = BankStatement("Bank of Baroda", "1319", null, listOf(line))
+        val own = repo.ingest(parsed(49_000, TxnType.CREDIT, "Vijay Waghmare", last4 = null, source = TxnSource.NOTIFICATION, sourceApp = "Google Pay"))!!
+        repo.setCategory(own, Categorizer.SELF)
+        val line = StatementLine(day, "PRCR/CAFE LEOPOLD/MUMBAI", null, 100_000, TxnType.DEBIT, null)
+        repo.importStatement(statement(line))
+        val plan = repo.importStatement(statement(line.copy(amountPaise = 100_500))) // the first row is now stale
+        assertEquals(1, plan.stale.size)
+        assertEquals(Categorizer.SELF, repo.allOnce().first { it.id == own.id }.category)
     }
 }

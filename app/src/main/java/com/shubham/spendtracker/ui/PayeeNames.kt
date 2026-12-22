@@ -9,7 +9,7 @@ object PayeeNames {
     // Company endings, including ones cut off by the bank's character limit ("LIMI", "LIMITE").
     // LIMITED/LTD may be glued to the name ("FINANCELIMITED"); the short cut-offs need a space before them.
     private val companyEnding = Regex(
-        """(?:[\s,.]*\b(?:pvt|private)\.?)?(?:[\s,.]*(?:limited|ltd\.?)|\s+(?:limite|limi|lim))\.?$""",
+        """(?:[\s,.]*\b(?:pvt|private)\.?)?(?:[\s,.]*(?:(?<!un)limited|ltd\.?)|\s+(?:limite|limi|lim))\.?$""",
         RegexOption.IGNORE_CASE,
     )
     private val trailingPrivate = Regex("""[\s,.]+(?:pvt|private)\.?$""", RegexOption.IGNORE_CASE)

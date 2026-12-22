@@ -88,7 +88,7 @@ object GooglePayTakeout {
             }
         }
         // An export can carry both My Activity and a transactions CSV for the same payments: use one, not both.
-        return activity ?: csv
+        return activity?.takeIf { it.isNotEmpty() } ?: csv ?: activity
     }
 
     /** "Takeout/Google Pay/My Activity/My Activity.html", Transactions CSV, or Google Pay's page of a whole My Activity export. */
@@ -118,7 +118,7 @@ object GooglePayTakeout {
 
     /** Null when [text] isn't a recognised Google Pay Takeout HTML, JSON or CSV file. */
     fun parse(text: String, fileName: String? = null): List<Entry>? {
-        val body = text.trimStart('﻿', ' ', '\n', '\r', '\t')
+        val body = text.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
         val lowerName = fileName?.lowercase()
         val json = lowerName?.endsWith(".json") == true || body.startsWith("[") || body.startsWith("{")
         if (json) return parseJson(body)
@@ -158,7 +158,7 @@ object GooglePayTakeout {
     private fun unescape(s: String): String =
         s.replace(htmlEntity) { m ->
             val code = m.groupValues[2].toIntOrNull(if (m.groupValues[1].isEmpty()) 10 else 16)
-            code?.let { String(Character.toChars(it)) } ?: m.value
+            code?.takeIf(Character::isValidCodePoint)?.let { String(Character.toChars(it)) } ?: m.value
         }
             .replace("&emsp;", " ").replace("&nbsp;", " ").replace("&quot;", "\"").replace("&#39;", "'")
             .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
@@ -234,7 +234,8 @@ object GooglePayTakeout {
             val type = when {
                 receivedWord.containsMatchIn(typeWord) || signedPaise > 0 && typeCol == null && partyRaw?.contains("from", ignoreCase = true) == true -> TxnType.CREDIT
                 sentWord.containsMatchIn(typeWord) || signedPaise < 0 -> TxnType.DEBIT
-                else -> if (partyRaw != null && action.containsMatchIn(partyRaw) && receivedWord.containsMatchIn(partyRaw)) TxnType.CREDIT else TxnType.DEBIT
+                // The verb, not any "in" or "received" in the payee's name ("Paid ₹250 to Drive In Cafe").
+                else -> if (partyRaw != null && action.find(partyRaw)?.groupValues?.get(1).equals("received", ignoreCase = true)) TxnType.CREDIT else TxnType.DEBIT
             }
             val name = partyRaw?.let { raw ->
                 // Description column may hold a full phrase ("Paid ₹250 to Swiggy") or just the payee ("Swiggy").

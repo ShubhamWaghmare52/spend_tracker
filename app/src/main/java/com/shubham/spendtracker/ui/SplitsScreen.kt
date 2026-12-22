@@ -56,7 +56,7 @@ fun SplitsScreen(
     val context = LocalContext.current
     var editingUpi by remember { mutableStateOf(false) }
     fun remind(shares: List<Split>) {
-        val owed = shares.map { sp -> byIdOf(txns)[sp.txnId].let { t -> Reminder.Owed(t?.merchant, t?.timestamp ?: 0L, sp.sharePaise) } }
+        val owed = shares.map { sp -> byIdOf(txns)[sp.txnId].let { t -> Reminder.Owed(payeeName(t?.merchant), t?.timestamp ?: 0L, sp.sharePaise) } }
         val text = Reminder.text(shares.first().person, owed, upiId)
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         context.startActivity(Intent.createChooser(send, "Remind ${shares.first().person}"))

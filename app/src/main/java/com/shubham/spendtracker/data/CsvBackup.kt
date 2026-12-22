@@ -53,7 +53,7 @@ object CsvBackup {
 
     /** Parses a backup. Throws [IllegalArgumentException] if the file isn't one of ours. */
     fun read(text: String): List<Row> {
-        val rows = parse(text.removePrefix("﻿")).filter { row -> row.any { it.isNotEmpty() } }
+        val rows = parse(text.removePrefix("\uFEFF")).filter { row -> row.any { it.isNotEmpty() } }
         val header = rows.firstOrNull()
         require(header == HEADER || header == HEADER_V2 || header == HEADER_V1) { "Not a Spend Tracker backup" }
         val width = header!!.size

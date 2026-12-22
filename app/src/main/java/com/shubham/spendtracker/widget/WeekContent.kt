@@ -39,6 +39,7 @@ data class WeekContent(
             val todaySpent = daySpent[today]
             val detail = when {
                 limitPaise <= 0 -> "Today ${rupees(todaySpent)}"
+                todaySpent == limitPaise -> "Today ${rupees(todaySpent)} · limit reached"
                 levels[today] == DailyLimit.Level.OVER -> "Today ${rupees(todaySpent)} · over limit"
                 else -> "Today ${rupees(todaySpent)} · ${rupees(limitPaise - todaySpent)} left"
             }

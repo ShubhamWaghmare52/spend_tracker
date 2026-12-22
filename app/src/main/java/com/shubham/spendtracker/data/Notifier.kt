@@ -54,7 +54,8 @@ object Notifier {
             )
             .build()
         try {
-            NotificationManagerCompat.from(context).notify(id, n)
+            // Tagged by channel: the kinds' id ranges overlap, and one alert must not replace another.
+            NotificationManagerCompat.from(context).notify(channel.id, id, n)
         } catch (_: SecurityException) {
         }
     }

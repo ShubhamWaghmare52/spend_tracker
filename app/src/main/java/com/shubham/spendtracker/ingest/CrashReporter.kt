@@ -99,8 +99,8 @@ object CrashReporter {
     private val upiId = Regex("""[A-Za-z0-9][A-Za-z0-9._\-]*@([A-Za-z]{2,})""")
     // "XXXXXX7421", "*1234", "x2207", "...7421", and "A/c 4410" / "Card 4410" with no mask at all.
     private val maskedDigits = Regex("""(?i)(?<![A-Za-z])((?:[x*•]+|\.{2,})\s*)\d{3,6}\b""")
-    private val namedAccount = Regex("""(?i)(\b(?:a/?c|acct|account|card)(?:\s*no\.?)?\s*:?\s*)\d{4,6}\b""")
-    private val longNumber = Regex("""\b\d{7,}\b""")
+    private val namedAccount = Regex("""(?i)(\b(?:a/?c|acct|account|card)(?:\s*no\.?)?(?:\s*ending(?:\s+(?:with|in))?)?\s*:?\s*)\d{4,6}\b""")
+    private val longNumber = Regex("""\d{7,}""") // also inside references like "HDFCN5202611…"
 
     /** Hides what identifies the user in a bank message, keeping its shape (amounts, dates, wording). */
     fun maskMessage(text: String): String = text

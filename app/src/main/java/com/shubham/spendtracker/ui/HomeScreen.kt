@@ -123,15 +123,15 @@ internal fun ringTarget(period: Period, dailyLimit: Long, today: LocalDate = Loc
     return RingTarget(dailyLimit * days, elapsed.toFloat() / days)
 }
 
-/** The same stretch of time one period earlier, e.g. Sunday–now of last week. */
-private fun previousWindow(period: Period, today: LocalDate): Pair<Long, Long> {
+/** The same stretch of time one period earlier, e.g. Sunday–now of last week. Ends where [period] starts: February is shorter than March. */
+internal fun previousWindow(period: Period, today: LocalDate, now: Long = System.currentTimeMillis()): Pair<Long, Long> {
     val start = startDate(period, today)
     val prev = when (period) {
         Period.TODAY -> start.minusDays(1)
         Period.WEEK -> start.minusWeeks(1)
         Period.MONTH -> start.minusMonths(1)
     }.millis()
-    return prev to prev + (System.currentTimeMillis() - start.millis())
+    return prev to minOf(prev + (now - start.millis()), start.millis())
 }
 
 private val longDayFmt = DateTimeFormatter.ofPattern("EEEE, d MMM")
@@ -194,7 +194,8 @@ fun HomeScreen(
     val spent = inPeriod.filter(::isSpend)
     val spentTotal = spent.sumOf { it.amountPaise }
     val receivedTotal = inPeriod.filter { it.type == TxnType.CREDIT }.sumOf { it.amountPaise }
-    val prevTotal = remember(txns, periodStart, today) {
+    // Keyed by period too: on a Sunday "Today" and "Week" start at the same time.
+    val prevTotal = remember(txns, period, periodStart, today) {
         val (from, to) = previousWindow(period, today)
         txns.filter { it.timestamp in from until to && isSpend(it) }.sumOf { it.amountPaise }
     }
@@ -335,7 +336,8 @@ fun HomeScreen(
         when (period) {
             Period.TODAY -> {
                 val today = inPeriod.sortedByDescending { it.timestamp }
-                SectionCard("Today's payments", trailing = if (today.size > 5) "See all ${today.size}" else null, onTrailing = {
+                val all = txns.count { it.timestamp >= periodStart } // the full list shows self transfers too
+                SectionCard("Today's payments", trailing = if (today.size > 5) "See all $all" else null, onTrailing = {
                     listQuery = PaymentQuery("Today", periodStart, Long.MAX_VALUE)
                 }) {
                     if (today.isEmpty()) {
@@ -707,7 +709,7 @@ private fun BreakdownRow(
     }
     val detail = when {
         budget <= 0 -> "$subtitle · ${(share * 100).toInt()}%"
-        level == DailyLimit.Level.OVER -> "${formatRupeesShort(amount - budget)} over ${formatRupeesShort(budget)} budget"
+        amount > budget -> "${formatRupeesShort(amount - budget)} over ${formatRupeesShort(budget)} budget"
         else -> "${formatRupeesShort(budget - amount)} left of ${formatRupeesShort(budget)}"
     }
     Row(

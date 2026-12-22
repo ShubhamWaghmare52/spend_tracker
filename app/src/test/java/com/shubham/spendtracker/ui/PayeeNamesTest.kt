@@ -70,4 +70,9 @@ class PayeeNamesTest {
     @Test fun peopleWithBrandLikeLettersAreNotRenamed() {
         assertEquals("Uberoi Rahul", d("uberoi.rahul@okaxis"))
     }
+
+    @Test fun onlyRealCompanyEndingsAreDropped() {
+        assertEquals("Airtel Unlimited", PayeeNames.display("AIRTEL UNLIMITED"))
+        assertEquals("L&T Finance", PayeeNames.display("L&TFINANCELIMITED"))
+    }
 }

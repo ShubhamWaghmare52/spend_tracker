@@ -751,7 +751,9 @@ class MainActivity : FragmentActivity() {
     /** Turning the lock on or off needs the user to authenticate first. */
     private fun setAppLock(on: Boolean) {
         if (on && !AppLock.available(this)) {
-            Toast.makeText(this, "Set up a screen lock or fingerprint on your phone first", Toast.LENGTH_LONG).show()
+            // Before Android 11 a PIN alone isn't enough (see AppLock).
+            val needed = if (Build.VERSION.SDK_INT >= 30) "a screen lock or fingerprint" else "a fingerprint or face unlock"
+            Toast.makeText(this, "Set up $needed on your phone first", Toast.LENGTH_LONG).show()
             return
         }
         AppLock.authenticate(this, if (on) "Turn on app lock" else "Turn off app lock") {
@@ -766,7 +768,7 @@ class MainActivity : FragmentActivity() {
     private suspend fun exportBackup(uri: Uri) {
         val (csv, count) = spendApp.repository.backupCsv()
         val ok = runCatching {
-            contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) } ?: error("no stream")
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(csv.toByteArray()) } ?: error("no stream")
         }.isSuccess
         toast(if (ok) "Exported $count payments" else "Couldn't save the backup")
     }
@@ -809,6 +811,7 @@ class MainActivity : FragmentActivity() {
             var savedTo: String? = null
             val plan = spendApp.repository.importStatement(statement) { rows ->
                 savedTo = com.shubham.spendtracker.data.RemovedRowsBackup.save(this, rows, "removed-statement-copies")
+                savedTo != null
             }
             com.shubham.spendtracker.statement.StatementReminder.imported(this)
             withContext(Dispatchers.Main) { pendingPdf = null }
@@ -820,7 +823,7 @@ class MainActivity : FragmentActivity() {
             val cleaned = buildList {
                 if (copies > 0) add("$copies duplicate${if (copies == 1) "" else "s"} removed")
                 if (stale > 0) add("$stale old ${if (stale == 1) "row" else "rows"} cleared")
-                if (isNotEmpty() && savedTo != null) add("copy in Downloads")
+                if (isNotEmpty() && savedTo != null) add(if (savedTo.orEmpty().startsWith("Downloads")) "copy in Downloads" else "copy saved")
             }.joinToString(" · ").let { if (it.isEmpty()) "" else " · $it" }
             when {
                 added == 0 && enriched == 0 -> "All ${plan.alreadyHere} payments were already here"
@@ -909,6 +912,9 @@ class MainActivity : FragmentActivity() {
         // Bump when the SMS parser improves so existing imports are re-parsed once.
         private const val PARSER_VERSION = 18
 
+        // From this parser version on, renames are stored as they're made, so none need inferring from old rows.
+        private const val RENAMES_REMEMBERED = 18
+
         // Bump when NotificationParser improves, so stored notifications are re-read once even without SMS access.
         private const val NOTIF_PARSER_VERSION = 1
 
@@ -946,10 +952,14 @@ class MainActivity : FragmentActivity() {
             app.appScope.launch {
                 var savedTo: String? = null
                 var removed = 0
+                var copyFailed = false
                 val fixed = app.repository.repairStatementSelfTransfers { rows ->
-                    removed = rows.size
                     savedTo = com.shubham.spendtracker.data.RemovedRowsBackup.save(context, rows, "removed-statement-copies")
+                    copyFailed = savedTo == null
+                    if (!copyFailed) removed = rows.size
+                    !copyFailed
                 }
+                if (copyFailed) return@launch // nothing was removed; the next launch tries again
                 prefs.edit().putInt(KEY_STATEMENT_REPAIRED, STATEMENT_REPAIR).apply()
                 if (fixed > 0) {
                     com.shubham.spendtracker.widget.SpendWidget.refresh(context)
@@ -1010,9 +1020,13 @@ class MainActivity : FragmentActivity() {
             val app = context.spendApp
             app.appScope.launch {
                 var savedTo: String? = null
+                var copyFailed = false
                 val removed = app.repository.removeStatementCopies { rows ->
                     savedTo = com.shubham.spendtracker.data.RemovedRowsBackup.save(context, rows, "removed-statement-copies")
+                    copyFailed = savedTo == null
+                    !copyFailed
                 }
+                if (copyFailed) return@launch // nothing was removed; the next launch tries again
                 prefs.edit().putInt(KEY_COPIES_REMOVED, COPIES_REMOVE).apply()
                 if (removed > 0) {
                     com.shubham.spendtracker.widget.SpendWidget.refresh(context)
@@ -1064,7 +1078,7 @@ class MainActivity : FragmentActivity() {
                 val found = try {
                     if (done > 0) {
                         // Before the re-scan, so payments it records again get the names too (16).
-                        app.repository.learnPayeeNamesFromHistory()
+                        app.repository.learnPayeeNamesFromHistory(inferRenames = done < RENAMES_REMEMBERED)
                         app.repository.clearSmsImports(InboxBackfill.windowStart())
                         app.repository.reparseNotifications()
                     }

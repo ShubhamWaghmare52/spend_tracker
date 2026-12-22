@@ -92,7 +92,7 @@ object TakeoutNames {
                 if (i in usedEntry) return@forEachIndexed
                 for (t in byAmount[e.type to e.amountPaise].orEmpty()) {
                     val gap = abs(t.timestamp - e.timestamp)
-                    if (gap <= WINDOW_MS && sameAccount(e, t)) add(Triple(gap, i, t))
+                    if (gap <= WINDOW_MS && !timeIsMadeUp(t) && sameAccount(e, t)) add(Triple(gap, i, t))
                 }
             }
         }.sortedBy { it.first }
@@ -111,11 +111,14 @@ object TakeoutNames {
             if (es.size != 1 || ts.size != 1) continue
             val e = es[0].value
             val t = ts[0]
-            if (t.source != TxnSource.STATEMENT || Narration.timeOf(t.rawText) != null || !sameAccount(e, t)) continue
+            if (!timeIsMadeUp(t) || !sameAccount(e, t)) continue
             usedTxn += t.id; usedEntry += es[0].index; out += e to t
         }
         return out
     }
+
+    /** A statement line whose narration has no time: its stored time only keeps the day's order. */
+    private fun timeIsMadeUp(t: Transaction) = t.source == TxnSource.STATEMENT && Narration.timeOf(t.rawText) == null
 
     private fun sameAccount(e: GooglePayTakeout.Entry, t: Transaction): Boolean {
         val a = e.accountLast4 ?: return true

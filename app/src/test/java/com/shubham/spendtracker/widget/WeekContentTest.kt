@@ -47,4 +47,9 @@ class WeekContentTest {
             assertTrue(w.levels.all { it == DailyLimit.Level.OK })
         }
     }
+
+    @Test fun exactlyAtTheLimitIsReachedNotOver() {
+        val w = WeekContent.of(listOf(50_000L, 0, 0, 0, 0, 0, 0), today = 0, limitPaise = 50_000, appLock = false, hideAmounts = false)
+        assertEquals("Today ₹500 · limit reached", w.detail)
+    }
 }

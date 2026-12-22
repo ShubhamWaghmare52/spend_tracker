@@ -99,7 +99,7 @@ fun uncategorisedCount(txns: List<Transaction>) = txns.count { it.type == TxnTyp
 fun SortScreen(txns: List<Transaction>, onSort: (Transaction, String, String?) -> Unit, modifier: Modifier = Modifier) {
     val groups = remember(txns) { uncategorised(txns) }
     // Progress is measured against what was unsorted when the screen opened.
-    val startTotal = remember { groups.sumOf { it.total }.coerceAtLeast(1) }
+    val startTotal = remember(txns.isEmpty()) { groups.sumOf { it.total }.coerceAtLeast(1) }
     val remaining = groups.sumOf { it.total }
     val choices = remember { Categorizer.all - listOf(Categorizer.OTHER, Categorizer.INCOME) }
     var picking by remember { mutableStateOf<String?>(null) }

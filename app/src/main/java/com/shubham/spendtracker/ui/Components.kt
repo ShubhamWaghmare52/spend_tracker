@@ -405,7 +405,7 @@ fun TxnDetailContent(
             Column(Modifier.fillMaxWidth()) {
                 Text("Category", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Also applies to other payments to this merchant",
+                    if (!credit && txn.merchant != null) "Also applies to other payments to this merchant" else "Applies to this payment only",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

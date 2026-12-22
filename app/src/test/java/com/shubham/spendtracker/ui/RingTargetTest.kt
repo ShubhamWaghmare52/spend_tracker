@@ -34,4 +34,14 @@ class RingTargetTest {
     @Test fun noLimitStaysZero() {
         assertEquals(0L, ringTarget(Period.MONTH, 0, wed).limit)
     }
+
+    @Test fun lastMonthsStretchNeverRunsIntoThisMonth() {
+        val zone = java.time.ZoneId.systemDefault()
+        fun ms(d: LocalDate, h: Int = 0) = d.atTime(h, 0).atZone(zone).toInstant().toEpochMilli()
+        // The 31st of March is further into its month than February is long.
+        val today = LocalDate.of(2027, 3, 31)
+        assertEquals(ms(LocalDate.of(2027, 2, 1)) to ms(LocalDate.of(2027, 3, 1)), previousWindow(Period.MONTH, today, ms(today, 18)))
+        val mid = LocalDate.of(2027, 3, 10)
+        assertEquals(ms(LocalDate.of(2027, 2, 1)) to ms(LocalDate.of(2027, 2, 10), 18), previousWindow(Period.MONTH, mid, ms(mid, 18)))
+    }
 }

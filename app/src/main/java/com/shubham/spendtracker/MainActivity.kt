@@ -344,7 +344,7 @@ class MainActivity : FragmentActivity() {
                 val backupReminder = com.shubham.spendtracker.data.BackupReminder.due(
                     backupState ?: AutoBackup.State(), txns.size, backupPutOff ?: 0L, System.currentTimeMillis(),
                 )
-                val dismissedSplits by com.shubham.spendtracker.data.DismissedSplitSuggestions.ids(context).collectAsStateWithLifecycle()
+                val dismissedSplits by com.shubham.spendtracker.data.DismissedSplitSuggestions.keys(context).collectAsStateWithLifecycle()
                 val splitsNow by app.repository.splits.collectAsStateWithLifecycle(emptyList())
                 val splitSuggestion = remember(txns, splitsNow, dismissedSplits) {
                     com.shubham.spendtracker.data.SplitSuggestions.find(txns, splitsNow, System.currentTimeMillis(), dismissedSplits.orEmpty()).firstOrNull()
@@ -620,7 +620,7 @@ class MainActivity : FragmentActivity() {
                                         )
                                     }
                                 },
-                                onDismissSplit = { s -> com.shubham.spendtracker.data.DismissedSplitSuggestions.dismiss(context, s.payment.id) },
+                                onDismissSplit = { s -> com.shubham.spendtracker.data.DismissedSplitSuggestions.dismiss(context, s.payment) },
                                 backupReminder = backupReminder,
                                 onFixBackup = {
                                     if (backupReminder == com.shubham.spendtracker.data.BackupReminder.Kind.STALE) AutoBackup.backUpSoon(context)

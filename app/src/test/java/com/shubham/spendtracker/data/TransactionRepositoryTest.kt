@@ -632,7 +632,7 @@ class TransactionRepositoryTest {
     @Test fun aSelfTransferPickedForANamedCreditSurvivesAStatementCleanup() = runBlocking {
         val day = LocalDate.of(2026, 11, 2)
         fun statement(line: StatementLine) = BankStatement("Bank of Baroda", "1319", null, listOf(line))
-        val own = repo.ingest(parsed(49_000, TxnType.CREDIT, "Vijay Waghmare", last4 = null, source = TxnSource.NOTIFICATION, sourceApp = "Google Pay"))!!
+        val own = repo.ingest(parsed(49_000, TxnType.CREDIT, "Asha Rao", last4 = null, source = TxnSource.NOTIFICATION, sourceApp = "Google Pay"))!!
         repo.setCategory(own, Categorizer.SELF)
         val line = StatementLine(day, "PRCR/CAFE LEOPOLD/MUMBAI", null, 100_000, TxnType.DEBIT, null)
         repo.importStatement(statement(line))

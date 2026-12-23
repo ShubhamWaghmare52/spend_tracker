@@ -141,4 +141,60 @@ class DataEdgeCasesTest {
         val a = row(source = TxnSource.STATEMENT, app = "Statement: SBI", last4 = "1111")
         assertEquals(2, repo.importBackup(listOf(CsvBackup.Row(a), CsvBackup.Row(a.copy(accountLast4 = "2222")))))
     }
+
+    private val dueDay = java.time.LocalDate.of(2026, 12, 10).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private val hour = 3_600_000L
+
+    private fun notice(payee: String?, app: String = "JD-BOBSMS-S", due: Long = dueDay, paise: Long = 50_000) =
+        com.shubham.spendtracker.parser.ParsedUpcoming(paise, payee, due, "1319", app, due - 24 * hour, "notice $payee")
+
+    private suspend fun saved() = db.transactions().sameUpcoming(50_000, dueDay, "JD-BOBSMS-S") + db.transactions().sameUpcoming(50_000, dueDay, "AX-HDFCBK-S")
+
+    @Test fun equalDebitsToDifferentPayeesAreBothComing() = runBlocking {
+        val now = System.currentTimeMillis()
+        val due = now + 24 * hour
+        repo.saveUpcoming(notice("ACME SIP", due = due))
+        assertEquals(true, repo.saveUpcoming(notice("STREAMFLIX", due = due)))
+        assertEquals(false, repo.saveUpcoming(notice("ACME SIP", due = due)))
+        val stored = db.transactions().sameUpcoming(50_000, due, "JD-BOBSMS-S")
+        assertEquals(2, com.shubham.spendtracker.insights.Upcoming.pending(stored, emptyList(), emptyList(), now).size)
+    }
+
+    @Test fun twoNamesForOneDebitAreStillOne() {
+        val stored = listOf("ACME", "ACME HOME LOANS", null).mapIndexed { i, p ->
+            UpcomingDebit(i + 1L, 50_000, p, dueDay, "1319", "JD-BOBSMS-S", dueDay - i * hour, "x")
+        }
+        assertEquals(1, com.shubham.spendtracker.insights.Upcoming.pending(stored, emptyList(), emptyList(), dueDay - hour).size)
+    }
+
+    @Test fun oneDebitPaysOneNotice() {
+        val stored = listOf(0, 1).map { UpcomingDebit(it + 1L, 50_000, null, dueDay + it * 24 * hour, "1319", "JD-BOBSMS-S", dueDay - 24 * hour, "x") }
+        val paid = row(merchant = "ACH", ts = dueDay + 14 * hour)
+        val left = com.shubham.spendtracker.insights.Upcoming.pending(stored, listOf(paid), emptyList(), dueDay + 15 * hour)
+        assertEquals(listOf(2L), left.map { it.notice.id })
+    }
+
+    @Test fun hidingOneNoticeLeavesTheOtherBanks() = runBlocking {
+        db.transactions().insertUpcoming(UpcomingDebit(0, 50_000, "ACME", dueDay, "1319", "JD-BOBSMS-S", dueDay, "a"))
+        db.transactions().insertUpcoming(UpcomingDebit(0, 50_000, "ACME", dueDay, "4410", "AX-HDFCBK-S", dueDay, "b"))
+        repo.dismissUpcoming(saved().first { it.sourceApp == "JD-BOBSMS-S" })
+        assertEquals(listOf("AX-HDFCBK-S"), saved().map { it.sourceApp })
+    }
+
+    @Test fun aSettledCreditStaysUsedWhenAReScanShiftsItsTime() {
+        val now = 1_800_000_000_000L
+        val bill = row(paise = 20_000, merchant = "Cafe Leopold", ts = now - 1_000_000, category = "Food", id = 1)
+        val credit = row(10_000, TxnType.CREDIT, "Asha Rao", now - 900_000, Categorizer.INCOME, id = 2)
+        val used = Split(txnId = 99, person = "Asha Rao", sharePaise = 10_000, settledAt = credit.timestamp - 7_000)
+        assertTrue(SplitSuggestions.find(listOf(bill, credit), listOf(used), now).isEmpty())
+    }
+
+    @Test fun clearlyNotAPaymentWordings() {
+        val p = { t: String -> com.shubham.spendtracker.parser.SmsParser.parse("JD-HDFCBK-S", t, 1_000L) }
+        assertEquals(null, p("Rs.500 will be automatically debited from your A/c XX1234 on 05-12-26 for ACME"))
+        assertEquals(null, p("Your Credit Card XX1234 has been credited with 500 reward points"))
+        assertEquals(null, p("Your Credit Card XX1234 has been credited with 500.00 bonus points"))
+        assertEquals("Haldiram’s", NotificationParser.parseText("Google Pay", "Paid ₹250 to Haldiram’s", 1_000L)!!.merchant)
+        assertEquals(50_000L, p("Your A/c XX1234 has been credited with 500.00 on 05-12-26")!!.amountPaise)
+    }
 }

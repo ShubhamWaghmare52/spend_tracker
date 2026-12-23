@@ -37,9 +37,16 @@ object Upcoming {
             .filter { now < it.dueAt + SHOW_AFTER_DUE_MS }
             // A bank resending the notice, or a second notice for one debit: keep the latest.
             .groupBy { Triple(it.amountPaise, it.dueAt, bankName(it.sourceApp) ?: it.sourceApp) }
-            .map { (_, same) -> same.maxBy { it.noticeAt } }
-            .filterNot { n -> paid(n, debits) }
+            .flatMap { (_, same) ->
+                same.sortedByDescending { it.noticeAt }
+                    .fold(listOf<UpcomingDebit>()) { kept, n -> if (kept.any { samePayee(it.payee, n.payee) }) kept else kept + n }
+            }
             .sortedWith(compareBy({ it.dueAt }, { it.noticeAt }))
+            .let { all ->
+                // Each recorded debit pays one notice, the earliest due first.
+                val used = mutableSetOf<Transaction>()
+                all.filterNot { n -> paidBy(n, debits.filter { it !in used })?.let(used::add) ?: false }
+            }
 
         // Each account's balance has to cover every debit due on it in turn.
         val owed = mutableMapOf<String, Long>()
@@ -55,19 +62,30 @@ object Upcoming {
         }
     }
 
-    /** Whether a debit of the notice's amount, from the same bank, was recorded around its due day. */
-    private fun paid(n: UpcomingDebit, debits: List<Transaction>): Boolean {
+    /**
+     * Whether two notices of one amount, day and bank are about one debit. Banks word a payee differently between
+     * notices ("ACME", "ACME HOME LOANS") or leave it out, so only clearly different names are two debits.
+     */
+    fun samePayee(a: String?, b: String?): Boolean {
+        val x = com.shubham.spendtracker.parser.Categorizer.merchantKey(a) ?: return true
+        val y = com.shubham.spendtracker.parser.Categorizer.merchantKey(b) ?: return true
+        return x in y || y in x
+    }
+
+    /** The debit of the notice's amount, from the same bank, recorded around its due day: one naming its payee first. */
+    private fun paidBy(n: UpcomingDebit, debits: List<Transaction>): Transaction? {
         val bank = bankName(n.sourceApp)
         val from = maxOf(n.noticeAt, n.dueAt - EARLY_MS)
         val to = n.dueAt + LATE_MS
         val payeeKey = com.shubham.spendtracker.parser.Categorizer.merchantKey(n.payee)
-        return debits.any { t ->
+        fun namesPayee(t: Transaction) =
+            payeeKey != null && com.shubham.spendtracker.parser.Categorizer.merchantKey(t.merchant)?.contains(payeeKey) == true
+        return debits.filter { t ->
             val amountOk = abs(t.amountPaise - n.amountPaise) < TOLERANCE_PAISE
             val bankOk = bank == null || bankName(t.sourceApp) == null || bankName(t.sourceApp) == bank
-            if (!amountOk || !bankOk) return@any false
-            val samePayee = payeeKey != null && com.shubham.spendtracker.parser.Categorizer.merchantKey(t.merchant)?.contains(payeeKey) == true
-            if (samePayee) t.timestamp in (n.dueAt - LATE_MS)..to else t.timestamp in from..to
-        }
+            if (!amountOk || !bankOk) return@filter false
+            if (namesPayee(t)) t.timestamp in (n.dueAt - LATE_MS)..to else t.timestamp in from..to
+        }.minWithOrNull(compareBy({ !namesPayee(it) }, { it.timestamp }))
     }
 
     /**

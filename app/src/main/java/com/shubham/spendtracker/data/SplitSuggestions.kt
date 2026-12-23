@@ -2,6 +2,7 @@ package com.shubham.spendtracker.data
 
 import android.content.Context
 import com.shubham.spendtracker.parser.Categorizer
+import com.shubham.spendtracker.parser.Deduper
 import com.shubham.spendtracker.parser.TxnType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,18 +40,22 @@ object SplitSuggestions {
     // Money that is never a bill shared with friends.
     private val never = setOf(Categorizer.SELF, Categorizer.CASH, "Investments", "Loans & EMI")
 
-    fun find(txns: List<Transaction>, splits: List<Split>, now: Long, dismissed: Set<Long> = emptySet()): List<Suggestion> {
+    fun find(txns: List<Transaction>, splits: List<Split>, now: Long, dismissed: Set<String> = emptySet()): List<Suggestion> {
         val alreadySplit = splits.map { it.txnId }.toSet()
         // A credit that already paid a share back can't be someone's share of another payment too.
-        val spentOn = splits.mapNotNull { it.settledAt }.toSet()
+        // An inbox re-scan can shift its time by seconds, so a near time counts when it's the same friend.
+        fun isUsed(credit: Transaction) = splits.any { s ->
+            val at = s.settledAt ?: return@any false
+            at == credit.timestamp || (abs(at - credit.timestamp) <= Deduper.WINDOW_MS && SplitMatcher.samePerson(s.person, credit.merchant))
+        }
         val credits = txns.filter {
-            it.type == TxnType.CREDIT && it.category == Categorizer.INCOME && !it.merchant.isNullOrBlank() && it.timestamp !in spentOn
+            it.type == TxnType.CREDIT && it.category == Categorizer.INCOME && !it.merchant.isNullOrBlank() && !isUsed(it)
         }
         val used = mutableSetOf<Long>()
         val payments = txns
             .filter {
                 it.type == TxnType.DEBIT && it.category !in never && it.amountPaise >= MIN_PAYMENT_PAISE &&
-                    it.timestamp >= now - LOOK_BACK_DAYS * DAY_MS && it.id !in alreadySplit && it.id !in dismissed &&
+                    it.timestamp >= now - LOOK_BACK_DAYS * DAY_MS && it.id !in alreadySplit && !isDismissed(it, dismissed) &&
                     // Paying a person back or lending is not a group bill.
                     !Categorizer.looksLikePerson(it.merchant)
             }
@@ -74,29 +79,37 @@ object SplitSuggestions {
         }
     }
 
+    /** How a waved-away payment is remembered. Not by row id: an inbox re-scan stores the payment again under a new one. */
+    fun dismissKey(payment: Transaction) = "${payment.amountPaise}:${payment.timestamp}"
+
+    private fun isDismissed(t: Transaction, keys: Set<String>) = keys.any { k ->
+        val at = k.substringAfter(':', "").toLongOrNull() ?: return@any k == t.id.toString() // saved by 1.18.0 and older
+        k.substringBefore(':') == t.amountPaise.toString() && abs(at - t.timestamp) <= Deduper.WINDOW_MS
+    }
+
     private fun payerKey(merchant: String?) = Categorizer.merchantKey(merchant) ?: merchant.orEmpty()
 }
 
-/** Split suggestions the user waved away, by payment id. */
+/** Split suggestions the user waved away, by [SplitSuggestions.dismissKey]. */
 object DismissedSplitSuggestions {
     private const val PREFS = "spend"
     private const val KEY = "dismissed_split_suggestions"
 
-    private val _ids = MutableStateFlow<Set<Long>?>(null)
+    private val _keys = MutableStateFlow<Set<String>?>(null)
 
-    fun ids(context: Context): StateFlow<Set<Long>?> {
-        if (_ids.value == null) _ids.value = read(context)
-        return _ids
+    fun keys(context: Context): StateFlow<Set<String>?> {
+        if (_keys.value == null) _keys.value = read(context)
+        return _keys
     }
 
-    fun dismiss(context: Context, paymentId: Long) {
-        val next = ids(context).value.orEmpty() + paymentId
-        prefs(context).edit().putStringSet(KEY, next.map { it.toString() }.toSet()).apply()
-        _ids.value = next
+    fun dismiss(context: Context, payment: Transaction) {
+        val next = keys(context).value.orEmpty() + SplitSuggestions.dismissKey(payment)
+        prefs(context).edit().putStringSet(KEY, next).apply()
+        _keys.value = next
     }
 
-    private fun read(context: Context): Set<Long> =
-        prefs(context).getStringSet(KEY, emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+    private fun read(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY, emptySet()).orEmpty().toSet()
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

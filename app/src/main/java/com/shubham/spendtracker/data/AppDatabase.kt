@@ -130,8 +130,11 @@ interface TransactionDao {
     @Query("DELETE FROM upcoming_debits WHERE dueAt < :before")
     suspend fun deleteUpcomingBefore(before: Long)
 
-    @Query("DELETE FROM upcoming_debits WHERE amountPaise = :amountPaise AND dueAt = :dueAt")
-    suspend fun deleteUpcoming(amountPaise: Long, dueAt: Long)
+    @Query("SELECT * FROM upcoming_debits WHERE amountPaise = :amountPaise AND dueAt = :dueAt")
+    suspend fun upcomingOn(amountPaise: Long, dueAt: Long): List<UpcomingDebit>
+
+    @Query("DELETE FROM upcoming_debits WHERE id = :id")
+    suspend fun deleteUpcoming(id: Long)
 
     @Query("SELECT name FROM payee_names WHERE vpa = :vpa")
     suspend fun payeeName(vpa: String): String?

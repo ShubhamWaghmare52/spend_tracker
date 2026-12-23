@@ -30,7 +30,8 @@ database; the other files hold preferences, spending alerts, split matching and 
 ### Splits
 
 - `SplitMatcher` (`SplitMatcher.kt`): which outstanding shares an incoming credit pays back, by first name and amount.
-- `SplitSuggestions`, `DismissedSplitSuggestions` (`SplitSuggestions.kt`): payments that look shared, and the ones waved away.
+- `SplitSuggestions`, `DismissedSplitSuggestions` (`SplitSuggestions.kt`): payments that look shared, and the ones waved away
+  (remembered by amount and time, since a re-scan gives rows new ids).
 - `Reminder` (`Reminder.kt`): the reminder text and `upi://pay` link for a friend who owes.
 
 ### Settings and alerts

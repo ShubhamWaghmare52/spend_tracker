@@ -1,5 +1,6 @@
 package com.shubham.spendtracker.data
 
+import com.shubham.spendtracker.insights.Upcoming
 import com.shubham.spendtracker.parser.Categorizer
 import com.shubham.spendtracker.parser.Deduper
 import com.shubham.spendtracker.parser.HandleNames
@@ -10,6 +11,7 @@ import com.shubham.spendtracker.parser.SmsParser
 import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
 import com.shubham.spendtracker.parser.TruncatedPayee
+import com.shubham.spendtracker.parser.bankName
 import com.shubham.spendtracker.statement.BankStatement
 import com.shubham.spendtracker.statement.StatementImport
 import com.shubham.spendtracker.takeout.GooglePayTakeout
@@ -34,7 +36,7 @@ class TransactionRepository(private val dao: TransactionDao) {
         val keepFrom = System.currentTimeMillis() - UPCOMING_KEEP_MS
         dao.deleteUpcomingBefore(keepFrom)
         if (p.dueAt < keepFrom) return@withLock false
-        if (dao.sameUpcoming(p.amountPaise, p.dueAt, p.sourceApp).isNotEmpty()) return@withLock false
+        if (dao.sameUpcoming(p.amountPaise, p.dueAt, p.sourceApp).any { Upcoming.samePayee(it.payee, p.payee) }) return@withLock false
         dao.insertUpcoming(
             UpcomingDebit(
                 amountPaise = p.amountPaise, payee = p.payee, dueAt = p.dueAt, accountLast4 = p.accountLast4,
@@ -44,8 +46,12 @@ class TransactionRepository(private val dao: TransactionDao) {
         true
     }
 
+    /** Hides a coming debit: every notice of it, not another bank's or another payee's of the same amount and day. */
     suspend fun dismissUpcoming(notice: UpcomingDebit) = ingestLock.withLock {
-        dao.deleteUpcoming(notice.amountPaise, notice.dueAt)
+        fun bank(u: UpcomingDebit) = bankName(u.sourceApp) ?: u.sourceApp
+        dao.upcomingOn(notice.amountPaise, notice.dueAt)
+            .filter { bank(it) == bank(notice) && Upcoming.samePayee(it.payee, notice.payee) }
+            .forEach { dao.deleteUpcoming(it.id) }
     }
 
     /**

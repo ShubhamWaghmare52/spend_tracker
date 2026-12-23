@@ -194,8 +194,11 @@ fun HomeScreen(
     val spent = inPeriod.filter(::isSpend)
     val spentTotal = spent.sumOf { it.amountPaise }
     val receivedTotal = inPeriod.filter { it.type == TxnType.CREDIT }.sumOf { it.amountPaise }
+    // Coming back to the app moves the point of the day it compares up to.
+    var openedAt by remember { mutableStateOf(System.currentTimeMillis()) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { openedAt = System.currentTimeMillis() }
     // Keyed by period too: on a Sunday "Today" and "Week" start at the same time.
-    val prevTotal = remember(txns, period, periodStart, today) {
+    val prevTotal = remember(txns, period, periodStart, today, openedAt) {
         val (from, to) = previousWindow(period, today)
         txns.filter { it.timestamp in from until to && isSpend(it) }.sumOf { it.amountPaise }
     }

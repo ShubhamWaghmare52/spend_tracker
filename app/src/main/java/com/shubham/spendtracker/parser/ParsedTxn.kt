@@ -40,7 +40,7 @@ internal object ParseUtils {
     }
 
     private val bareAmount =
-        Regex("""\b(?:debited|credited)\s+(?:by|for|with)\s+([0-9][0-9,]*(?:\.[0-9]{1,2})?)\b""", RegexOption.IGNORE_CASE)
+        Regex("""\b(?:debited|credited)\s+(?:by|for|with)\s+([0-9][0-9,]*(?:\.[0-9]{1,2})?)\b(?![.\d]*\s+(?:reward|bonus|loyalty|points?|coins?)\b)""", RegexOption.IGNORE_CASE)
 
     /** Returns the keyword group whose earliest match comes first in [text]. */
     fun earliest(text: String, vararg groups: Pair<TxnType, Regex>): TxnType? =
@@ -72,7 +72,7 @@ internal object ParseUtils {
         val re = Regex(
             // A whole VPA first: merchant VPAs like "shopname.eazypay@icici" run past the 40-char name limit.
             """\b(?:${prepositions.joinToString("|")})[\s:]+(?:vpa\s+|upi\s+id\s+|merchant\s+)?""" +
-                """([A-Za-z0-9][A-Za-z0-9._\-]{1,63}@[A-Za-z0-9]{2,20}|[A-Za-z0-9][A-Za-z0-9 .&'_@*/\-]{1,40}?)$stopAhead""",
+                """([A-Za-z0-9][A-Za-z0-9._\-]{1,63}@[A-Za-z0-9]{2,20}|[A-Za-z0-9][A-Za-z0-9 .&'’_@*/\-]{1,40}?)$stopAhead""",
             RegexOption.IGNORE_CASE,
         )
         return re.findAll(text).firstNotNullOfOrNull { cleanParty(it.groupValues[1]) }

@@ -50,7 +50,9 @@ class SplitSuggestionsTest {
         val b = bill()
         val credits = listOf(credit(49_167, "a@okaxis", b.timestamp + day), credit(49_167, "Pranav Bhosale", b.timestamp + day))
         assertTrue(SplitSuggestions.find(listOf(b) + credits, listOf(Split(txnId = b.id, person = "A", sharePaise = 1)), now).isEmpty())
-        assertTrue(SplitSuggestions.find(listOf(b) + credits, emptyList(), now, dismissed = setOf(b.id)).isEmpty())
+        assertTrue(SplitSuggestions.find(listOf(b) + credits, emptyList(), now, dismissed = setOf(b.id.toString())).isEmpty())
+        val stored = b.copy(id = 999, timestamp = b.timestamp + 5_000) // the same payment after an inbox re-scan
+        assertTrue(SplitSuggestions.find(listOf(stored) + credits, emptyList(), now, dismissed = setOf(SplitSuggestions.dismissKey(b))).isEmpty())
         val old = bill(ts = now - 40 * day)
         assertTrue(SplitSuggestions.find(listOf(old, credit(49_167, "a@okaxis", old.timestamp + day), credit(49_167, "Pranav Bhosale", old.timestamp + day)), emptyList(), now).isEmpty())
         val toAPerson = bill(merchant = "Rahul Sharma", category = "Transfers")

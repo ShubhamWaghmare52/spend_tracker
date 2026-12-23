@@ -28,7 +28,7 @@ data class ParsedUpcoming(
  */
 object UpcomingParser {
     private val upcoming = Regex(
-        """\bwill be (?:auto[- ]?)?(?:debited|deducted)\b|\bemi\b.{0,60}?\bis due on\b""",
+        """\bwill be (?:auto(?:matically)?[- ]?)?(?:debited|deducted)\b|\bemi\b.{0,60}?\bis due on\b""",
         RegexOption.IGNORE_CASE,
     )
     private val notAutomatic = Regex(

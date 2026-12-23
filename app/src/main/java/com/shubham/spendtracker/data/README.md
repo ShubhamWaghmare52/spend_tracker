@@ -12,7 +12,7 @@ database; the other files hold preferences, spending alerts, split matching and 
 
 - `Transaction`, `MerchantCategory`, `Split`, `UpcomingDebit`, `PayeeName`, `MerchantAlias` (`Transaction.kt`):
   the six Room entities. `Tags` parses and joins the comma-separated tag column.
-- `TransactionDao`, `AppDatabase` (`AppDatabase.kt`): queries, version 5 of the schema and the migrations from 1 up.
+- `TransactionDao`, `AppDatabase` (`AppDatabase.kt`): queries, version 6 of the schema and the migrations from 1 up.
 - `TransactionRepository` (`TransactionRepository.kt`), built once in `SpendApp.repository`:
 
 | Purpose | Functions |
@@ -32,6 +32,8 @@ database; the other files hold preferences, spending alerts, split matching and 
 - `SplitMatcher` (`SplitMatcher.kt`): which outstanding shares an incoming credit pays back, by first name and amount.
 - `SplitSuggestions`, `DismissedSplitSuggestions` (`SplitSuggestions.kt`): payments that look shared, and the ones waved away
   (remembered by amount and time, since a re-scan gives rows new ids).
+- `Paybacks` (`Paybacks.kt`): what payments count as in totals: shares paid back come off the payment, and the friend's
+  payment isn't income. Use `counted` for sums and the real rows for lists.
 - `Reminder` (`Reminder.kt`): the reminder text and `upi://pay` link for a friend who owes.
 
 ### Settings and alerts
@@ -45,7 +47,10 @@ database; the other files hold preferences, spending alerts, split matching and 
 
 ### Backups
 
-- `CsvBackup` (`CsvBackup.kt`): writes and reads the CSV format.
+- `CsvBackup` (`CsvBackup.kt`): writes and reads the CSV format. `Extra` rows (type `SETTING`) hold everything that isn't
+  a payment; `read` returns only the payments, `readAll` both. Versions before 1.19.0 can't import a file with them.
+- `SettingsBackup` (`SettingsBackup.kt`): settings, limits, budgets and hidden suggestions as `Extra`s. The repository adds
+  learned names, categories and removed payments.
 - `AutoBackup` (`AutoBackup.kt`): the weekly backup to a chosen folder; keeps the newest `KEEP` (4) files.
   `write` removes the day's earlier file only once the new one is written.
 - `BackupReminder` (`BackupReminder.kt`): `due` says whether to nudge the user about backups.
@@ -73,9 +78,14 @@ database; the other files hold preferences, spending alerts, split matching and 
 - `importBackup` never replaces what is on the phone: a payment already here takes the backup's note, tags and
   splits only where it has none, and its category only if none was picked. Picked debit categories are remembered
   for merchants that have none, except "Other", and Self transfer on a payment with a UPI ref (that may be automatic).
+- `delete` remembers a payment in `removed_payments`, so `ingest` and `importStatement` don't add it again. It isn't
+  remembered when it was added by hand or when another copy of it stays. An SMS payment with no UPI ref can still come
+  back from a bank statement, as nothing ties the two together. `restore` and `importBackup` forget it.
+- A restore changes a setting only where the phone has the default, and never turns on app lock.
 - `setCategory` on a debit with a usable merchant applies to every debit to that merchant. On a credit it changes
   that row only.
 - `spentSince` and `debitsSince` leave out `Categorizer.SELF`; `spentInCategorySince` counts exactly the category given.
+  All three take off shares paid back.
 - Pass `inferRenames = true` to `learnPayeeNamesFromHistory` only for rows from a backup or from before renames
   were stored; otherwise an old misreading is kept as the user's choice.
 - `CsvBackup.read` accepts the current header and both older ones. `timestamp` is what an import uses; `date` is

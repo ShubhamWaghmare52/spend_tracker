@@ -139,6 +139,9 @@ object StatementImport {
         return Plan(add, statement.lines.size - add.size, bank, enrich, stale = stale)
     }
 
+    /** Whether two statement payments' original texts name the same line, whatever bank they were filed under. */
+    fun sameLine(a: String, b: String): Boolean = lineKey(a).let { it.isNotEmpty() && it == lineKey(b) }
+
     /**
      * Pairs of a recorded statement row in [rows] and the new row in [add] that is the same line, read with another
      * amount. Only lines that name one of each are paired; a changed direction isn't, as it's no longer the same payment.

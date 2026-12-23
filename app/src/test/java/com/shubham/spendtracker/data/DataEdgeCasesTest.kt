@@ -288,4 +288,173 @@ class DataEdgeCasesTest {
             assertEquals("skipped: \"beneficiary\"", parser.skipReason("JD-HDFCBK-S", other))
         }
     }
+
+    // ---- 1.19.0: removed payments, paybacks, whole backups
+
+    private fun freshRepo(block: suspend (TransactionRepository, AppDatabase) -> Unit) = runBlocking {
+        val other = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).allowMainThreadQueries().build()
+        try { block(TransactionRepository(other.transactions()), other) } finally { other.close() }
+    }
+
+    @Test fun aRemovedPaymentStaysRemovedAfterAReScan() = runBlocking {
+        val sms = parsed(row(raw = "Rs.500 debited from A/c XX1319"))
+        repo.delete(repo.ingest(sms)!!)
+        assertEquals(null, repo.ingest(sms, settleSplits = false))
+        assertEquals(null, repo.ingest(sms.copy(timestamp = sms.timestamp + hour), settleSplits = false, sentAt = sms.timestamp))
+        assertEquals(0, repo.allOnce().size)
+        // The bank uses the same words for next week's payment.
+        assertTrue(repo.ingest(sms.copy(timestamp = sms.timestamp + 7 * 24 * hour)) != null)
+    }
+
+    @Test fun undoingARemovalForgetsIt() = runBlocking {
+        val sms = parsed(row(ref = "650000000701"))
+        val saved = repo.ingest(sms)!!
+        repo.restore(saved, repo.delete(saved))
+        repo.clearSmsImports(0)
+        assertTrue(repo.ingest(sms, settleSplits = false) != null)
+    }
+
+    @Test fun removingADuplicateDoesntLoseThePayment() = runBlocking {
+        val sms = row(ref = "650000000702")
+        db.transactions().insert(sms)
+        val copy = db.transactions().insert(sms.copy(source = TxnSource.STATEMENT, sourceApp = "Statement: Bank of Baroda", rawText = "line"))
+        repo.delete(repo.allOnce().first { it.id == copy })
+        repo.clearSmsImports(0)
+        assertTrue(repo.ingest(parsed(sms), settleSplits = false) != null)
+        // The same message stored twice, hours apart.
+        val text = row(paise = 7_000, raw = "Rs.70 debited from A/c XX1319")
+        db.transactions().insert(text)
+        val late = db.transactions().insert(text.copy(timestamp = text.timestamp + 2 * hour))
+        repo.delete(repo.allOnce().first { it.id == late })
+        repo.clearSmsImports(0)
+        assertTrue(repo.ingest(parsed(text.copy(timestamp = text.timestamp + 2 * hour)), settleSplits = false, sentAt = text.timestamp) != null)
+    }
+
+    @Test fun aRemovedStatementLineIsntImportedAgain() = runBlocking {
+        val s = statement(line("PRCR/CAFE LEOPOLD/MUMBAI", 100_000), line("PRCR/TEA/PUNE", 2_000))
+        repo.importStatement(s)
+        repo.delete(repo.allOnce().first { it.amountPaise == 2_000L })
+        val plan = repo.importStatement(s)
+        assertEquals(0 to 2, plan.add.size to plan.alreadyHere)
+        assertEquals(1, repo.allOnce().size)
+    }
+
+    @Test fun restoringABackupBringsBackARemovedPayment() = runBlocking {
+        val r = row(ref = "650000000703")
+        repo.delete(repo.ingest(parsed(r))!!)
+        assertEquals(1, repo.importBackup(listOf(CsvBackup.Row(r))))
+        assertEquals(0, db.transactions().allRemoved().size)
+    }
+
+    @Test fun aSharePaidBackIsNeitherSpendingNorIncome() = runBlocking {
+        val bill = repo.ingest(parsed(row(paise = 100_000, merchant = "Cafe Leopold", ref = "1")))!!
+        repo.split(bill, listOf("Asha", "Ravi"))
+        repo.ingest(parsed(row(paise = 33_333, type = TxnType.CREDIT, merchant = "ASHA RAO", ts = 2_000_000L, ref = "2")))
+        repo.ingest(parsed(row(paise = 50_000, type = TxnType.CREDIT, merchant = "ACME SALARY", ts = 3_000_000L, ref = "3")))
+        assertEquals(66_667L, repo.spentSince(0))
+        assertEquals(66_667L, repo.spentInCategorySince(bill.category, 0))
+        val counted = repo.countedOnce().filter { it.category != Categorizer.SELF }
+        assertEquals(50_000L, counted.filter { it.type == TxnType.CREDIT }.sumOf { it.amountPaise })
+        // What's stored doesn't change.
+        assertEquals(100_000L, repo.allOnce().first { it.id == bill.id }.amountPaise)
+        // Undone: the whole bill counts, and the money is income again.
+        repo.setSettled(db.transactions().allSplits().first { it.settledAt != null }, false)
+        assertEquals(100_000L, repo.spentSince(0))
+        assertEquals(emptySet<Long>(), Paybacks.credits(repo.allOnce(), db.transactions().allSplits()))
+    }
+
+    @Test fun aShareMarkedPaidByHandFindsItsPayment() {
+        val bill = row(paise = 20_000, ts = 100 * hour, id = 1)
+        val back = row(paise = 10_000, type = TxnType.CREDIT, merchant = "ASHA RAO", ts = 101 * hour, id = 2)
+        val old = back.copy(id = 3, timestamp = 10 * hour)
+        val other = back.copy(id = 4, amountPaise = 15_000)
+        val stranger = back.copy(id = 5, merchant = "RAVI JAIN")
+        val share = Split(txnId = 1, person = "Asha", sharePaise = 10_000, settledAt = 130 * hour)
+        assertEquals(setOf(2L), Paybacks.credits(listOf(bill, old, back, other, stranger), listOf(share)))
+        // Paid in cash: nothing received to leave out, but the bill still cost less.
+        assertEquals(emptySet<Long>(), Paybacks.credits(listOf(bill, other), listOf(share)))
+        assertEquals(10_000L, Paybacks.net(listOf(bill), listOf(share)).single().amountPaise)
+    }
+
+    @Test fun aPaybackAtTheSettledTimeCountsWhateverItsName() {
+        val bill = row(paise = 20_000, ts = 100 * hour, id = 1)
+        fun share(person: String) = listOf(Split(txnId = 1, person = person, sharePaise = 10_000, settledAt = 101 * hour))
+        for (payer in listOf("Flatmate", "9876543210@ybl", null)) {
+            val back = row(paise = 10_000, type = TxnType.CREDIT, merchant = payer, ts = 101 * hour, id = 2)
+            assertEquals(setOf(2L), Paybacks.credits(listOf(bill, back), share("Asha")))
+        }
+        // Seconds apart, the name has to agree; at the same time, the matching name wins.
+        val stranger = row(paise = 10_000, type = TxnType.CREDIT, merchant = "RAVI JAIN", ts = 101 * hour + 5_000, id = 3)
+        assertEquals(emptySet<Long>(), Paybacks.credits(listOf(bill, stranger), share("Asha")))
+        val both = listOf(stranger.copy(timestamp = 101 * hour), stranger.copy(id = 4, merchant = "ASHA RAO", timestamp = 101 * hour))
+        assertEquals(setOf(4L), Paybacks.credits(both + bill, share("Asha")))
+    }
+
+    @Test fun aRemovalSavedFromANotificationAlsoDropsItsSms() = runBlocking {
+        val sms = parsed(row(merchant = "tea@okaxis", ts = 1_005_000L, raw = "Rs.500 sent from A/c XX1319 to tea@okaxis"))
+        repo.ingest(parsed(row(merchant = "Tea Stall", source = TxnSource.NOTIFICATION, app = "Google Pay", last4 = null, raw = "Paid ₹500 to Tea Stall")))
+        repo.ingest(sms)
+        repo.delete(repo.allOnce().single())
+        val backup = CsvBackup.readAll(repo.backupCsv().first)
+        freshRepo { there, _ ->
+            there.ingest(sms)
+            there.importBackup(backup.rows, backup.extras)
+            assertEquals(0, there.allOnce().size)
+        }
+    }
+
+    @Test fun aBackupCarriesNamesCategoriesAndRemovals() = runBlocking {
+        val shop = repo.ingest(parsed(row(merchant = "SHRI GANESH TRAVELS", ref = "11")))!!
+        repo.setCategory(shop, "Travel")
+        repo.renamePayee(repo.allOnce().single(), "Ganesh, \"Travels\"")
+        val id = repo.ingest(parsed(row(paise = 900, merchant = "tea.stall@okaxis", ts = 5 * hour, ref = "12")))!!
+        repo.renamePayee(id, "Tea Stall")
+        val gone = parsed(row(paise = 70_000, merchant = "Not Real", ts = 9 * hour, raw = "Rs.700 debited,\nA/c XX1319"))
+        repo.delete(repo.ingest(gone)!!)
+        val backup = CsvBackup.readAll(repo.backupCsv(listOf(CsvBackup.Extra("setting", "daily_limit", "50000"))).first)
+        assertEquals(2, backup.rows.size)
+        assertEquals("50000", backup.extras.first { it.key == "daily_limit" }.value)
+
+        freshRepo { there, d ->
+            // The new phone has already read the inbox: the removed payment is back, and there's a newer one.
+            there.ingest(gone)
+            there.ingest(parsed(row(merchant = "SHRI GANESH TRAVELS", ts = 40 * hour, ref = "13")))
+            there.importBackup(backup.rows, backup.extras)
+            val rows = there.allOnce()
+            assertEquals(3, rows.size)
+            assertEquals(emptyList<Transaction>(), rows.filter { it.amountPaise == 70_000L })
+            assertEquals(null, there.ingest(gone, settleSplits = false))
+            val newer = rows.first { it.upiRef == "13" }
+            assertEquals("Ganesh, \"Travels\"" to "Travel", newer.merchant to newer.category)
+            assertEquals("Tea Stall", there.ingest(parsed(row(paise = 901, merchant = "tea.stall@okaxis", ts = 60 * hour, ref = "14")))!!.merchant)
+            // Restoring again changes nothing.
+            assertEquals(0, there.importBackup(backup.rows, backup.extras))
+            assertEquals(1, d.transactions().allRemoved().size)
+        }
+    }
+
+    @Test fun aBackupNeverReplacesNamesAndCategoriesPickedHere() = runBlocking {
+        repo.setCategory(repo.ingest(parsed(row(merchant = "Corner Shop")))!!, "Food")
+        repo.importBackup(emptyList(), listOf(CsvBackup.Extra("category", "cornershop", "Health"), CsvBackup.Extra("from the future", "x", "y")))
+        assertEquals("Food", db.transactions().merchantCategory("cornershop"))
+        assertEquals("Food", repo.allOnce().single().category)
+    }
+
+    @Test fun settingsComeBackOnlyWhereThePhoneHasTheDefault() {
+        val c = ApplicationProvider.getApplicationContext<android.content.Context>()
+        DailyLimit.setLimit(c, 50_000); Budgets.set(c, "Food", 300_000); Budgets.set(c, "Fuel", 100_000)
+        AppSettings.update(c) { it.copy(theme = AppSettings.ThemeMode.DARK, upiId = "asha@okaxis", appLock = true) }
+        DismissedGaps.dismiss(c, "gap")
+        val saved = CsvBackup.readAll(CsvBackup.write(emptyList(), extras = SettingsBackup.read(c))).extras
+        // A new phone where only the Food budget and the theme were picked.
+        DailyLimit.setLimit(c, 0); Budgets.set(c, "Food", 200_000); Budgets.set(c, "Fuel", 0)
+        AppSettings.update(c) { AppSettings.Values(theme = AppSettings.ThemeMode.LIGHT) }
+        assertEquals(3, SettingsBackup.restore(c, saved))
+        assertEquals(50_000L, DailyLimit.limit(c).value)
+        assertEquals(mapOf("Food" to 200_000L, "Fuel" to 100_000L), Budgets.current(c))
+        val now = AppSettings.current(c)
+        assertEquals(listOf(AppSettings.ThemeMode.LIGHT, "asha@okaxis", false), listOf(now.theme, now.upiId, now.appLock))
+        assertEquals(0, SettingsBackup.restore(c, saved))
+        DailyLimit.setLimit(c, 0); Budgets.set(c, "Food", 0); Budgets.set(c, "Fuel", 0); AppSettings.update(c) { AppSettings.Values() }
+    }
 }

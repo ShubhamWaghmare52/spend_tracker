@@ -31,7 +31,7 @@ class MonthlySummaryWorker(context: Context, params: WorkerParameters) : Corouti
         if (sentFor >= lastMonth.toString()) return Result.success()
 
         val s = MonthlySummary.summarize(
-            applicationContext.spendApp.repository.allOnce(), lastMonth, Budgets.current(applicationContext),
+            applicationContext.spendApp.repository.countedOnce(), lastMonth, Budgets.current(applicationContext),
         )
         prefs.edit().putString(KEY_SENT_FOR, lastMonth.toString()).apply()
         if (s.payments == 0) return Result.success()

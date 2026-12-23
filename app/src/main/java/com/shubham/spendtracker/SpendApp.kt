@@ -27,10 +27,10 @@ class SpendApp : Application() {
         com.shubham.spendtracker.statement.PdfReader.register(this)
         AppSettings.values(this) // loads privacy mode before anything is drawn (widget included)
         MonthlySummaryWorker.schedule(this)
-        // Any payment, category change or limit change redraws the home screen widget (debounced across batch imports).
+        // Any payment, split, category change or limit change redraws the home screen widget (debounced across batch imports).
         @OptIn(FlowPreview::class)
         appScope.launch {
-            combine(repository.transactions, DailyLimit.limit(this@SpendApp), AppSettings.values(this@SpendApp)) { _, _, _ -> }
+            combine(repository.transactions, repository.splits, DailyLimit.limit(this@SpendApp), AppSettings.values(this@SpendApp)) { _, _, _, _ -> }
                 .debounce(150)
                 .collect { SpendWidget.refresh(this@SpendApp) }
         }

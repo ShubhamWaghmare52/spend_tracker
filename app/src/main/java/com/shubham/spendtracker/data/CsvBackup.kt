@@ -24,9 +24,19 @@ object CsvBackup {
     /** A payment from a backup, with the friends' shares of it. Split txnIds are 0 until restored. */
     data class Row(val txn: Transaction, val splits: List<Split> = emptyList())
 
+    /**
+     * Something other than a payment: a setting, a budget, a learned name (see [SettingsBackup] and
+     * TransactionRepository.backupExtras). Written as a row of type [EXTRA] after the payments.
+     */
+    data class Extra(val kind: String, val key: String, val value: String)
+
+    data class Backup(val rows: List<Row>, val extras: List<Extra>)
+
+    private const val EXTRA = "SETTING"
+
     private val dateFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
-    fun write(txns: List<Transaction>, splits: List<Split> = emptyList(), zone: ZoneId = ZoneId.systemDefault()): String = buildString {
+    fun write(txns: List<Transaction>, splits: List<Split> = emptyList(), zone: ZoneId = ZoneId.systemDefault(), extras: List<Extra> = emptyList()): String = buildString {
         val byTxn = splits.groupBy { it.txnId }
         appendLine(HEADER.joinToString(","))
         txns.sortedBy { it.timestamp }.forEach { t ->
@@ -49,16 +59,27 @@ object CsvBackup {
                 ).joinToString(",") { escape(it) },
             )
         }
+        extras.forEach { x ->
+            appendLine(listOf("", EXTRA, "", x.key, x.kind, "", "", "", "", "", x.value, "", "", "").joinToString(",") { escape(it) })
+        }
     }
 
-    /** Parses a backup. Throws [IllegalArgumentException] if the file isn't one of ours. */
-    fun read(text: String): List<Row> {
+    /** The payments in a backup. Throws [IllegalArgumentException] if the file isn't one of ours. */
+    fun read(text: String): List<Row> = readAll(text).rows
+
+    /** Parses a whole backup. Throws [IllegalArgumentException] if the file isn't one of ours. */
+    fun readAll(text: String): Backup {
         val rows = parse(text.removePrefix("\uFEFF")).filter { row -> row.any { it.isNotEmpty() } }
         val header = rows.firstOrNull()
         require(header == HEADER || header == HEADER_V2 || header == HEADER_V1) { "Not a Spend Tracker backup" }
         val width = header!!.size
-        return rows.drop(1).mapIndexed { i, r ->
+        val extras = mutableListOf<Extra>()
+        val payments = rows.drop(1).mapIndexedNotNull { i, r ->
             require(r.size == width) { "Row ${i + 2} has ${r.size} columns, expected $width" }
+            if (r[1] == EXTRA) {
+                extras += Extra(kind = r[4], key = r[3], value = r[10])
+                return@mapIndexedNotNull null
+            }
             val txn = Transaction(
                 amountPaise = BigDecimal(r[2]).movePointRight(2).longValueExact(),
                 type = TxnType.valueOf(r[1]),
@@ -75,6 +96,7 @@ object CsvBackup {
             )
             Row(txn, readSplits(r.getOrNull(13).orEmpty()))
         }
+        return Backup(payments, extras)
     }
 
     // One field per payment: "50.00@1764573000000@Rahul;50.00@@Amit" (share, when paid back, name).

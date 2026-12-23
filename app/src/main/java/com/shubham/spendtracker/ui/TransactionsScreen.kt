@@ -85,7 +85,9 @@ fun TransactionsScreen(
     splits: List<Split>,
     actions: TxnActions,
     modifier: Modifier = Modifier,
+    counted: List<Transaction> = txns,
 ) {
+    val countedById = remember(counted) { counted.associateBy { it.id } }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ALL) }
     var accountFilter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -139,8 +141,10 @@ fun TransactionsScreen(
         if (sortByAmount) emptyMap()
         else filtered.groupBy { java.time.Instant.ofEpochMilli(it.timestamp).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
     }
-    val spent = filtered.filter { it.type == TxnType.DEBIT && it.category != Categorizer.SELF }
-    val received = filtered.filter { it.type == TxnType.CREDIT && it.category != Categorizer.SELF }
+    // Sums use what each payment counts as (see Paybacks); the rows show the real amounts.
+    val sums = remember(filtered, countedById) { filtered.map { countedById[it.id] ?: it } }
+    val spent = sums.filter { it.type == TxnType.DEBIT && it.category != Categorizer.SELF }
+    val received = sums.filter { it.type == TxnType.CREDIT && it.category != Categorizer.SELF }
 
     var choosingFilter by remember { mutableStateOf(false) }
 
@@ -298,7 +302,7 @@ fun TransactionsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(day, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    val daySpent = list.filter { it.type == TxnType.DEBIT && it.category != Categorizer.SELF }.sumOf { it.amountPaise }
+                    val daySpent = list.map { countedById[it.id] ?: it }.filter { it.type == TxnType.DEBIT && it.category != Categorizer.SELF }.sumOf { it.amountPaise }
                     if (daySpent > 0) {
                         Text(
                             formatRupeesShort(daySpent),

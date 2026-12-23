@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.shubham.spendtracker.data.DismissedGaps
 import com.shubham.spendtracker.data.DismissedRecurring
+import com.shubham.spendtracker.data.Paybacks
 import com.shubham.spendtracker.insights.AccountBalance
 import com.shubham.spendtracker.insights.BalanceGap
 import com.shubham.spendtracker.insights.Balances
@@ -51,12 +52,12 @@ class OverviewViewModel(app: Application) : AndroidViewModel(app) {
     }.distinctUntilChanged()
 
     val insights: StateFlow<OverviewInsights> = combine(
-        app.spendApp.repository.transactions,
+        combine(app.spendApp.repository.transactions, app.spendApp.repository.splits) { txns, splits -> txns to Paybacks.counted(txns, splits) },
         app.spendApp.repository.upcoming,
         DismissedGaps.keys(app).filterNotNull(),
         DismissedRecurring.keys(app).filterNotNull(),
         today,
-    ) { txns, notices, dismissedGaps, dismissedRecurring, day ->
+    ) { (txns, counted), notices, dismissedGaps, dismissedRecurring, day ->
         val now = System.currentTimeMillis()
         val balances = Balances.latest(txns)
         OverviewInsights(
@@ -64,9 +65,9 @@ class OverviewViewModel(app: Application) : AndroidViewModel(app) {
             balances = balances,
             upcoming = Upcoming.pending(notices, txns, balances, now),
             gaps = Balances.gaps(txns, since = now - 30L * 24 * 60 * 60 * 1000).filter { g -> dismissedGaps.none(g::sameAs) }.take(3),
-            savings = Savings.lastMonths(txns, YearMonth.from(day)),
+            savings = Savings.lastMonths(counted, YearMonth.from(day)),
             recurring = RecurringDetector.detect(txns, day, dismissed = dismissedRecurring),
-            review = Wrapped.compute(txns, Wrapped.monthFor(day)),
+            review = Wrapped.compute(counted, Wrapped.monthFor(day)),
             unsorted = uncategorisedCount(txns),
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OverviewInsights())

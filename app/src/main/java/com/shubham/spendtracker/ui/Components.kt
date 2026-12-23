@@ -242,10 +242,17 @@ data class PaymentQuery(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PaymentListSheet(query: PaymentQuery, txns: List<Transaction>, onDismiss: () -> Unit, onOpen: (Transaction) -> Unit) {
+fun PaymentListSheet(
+    query: PaymentQuery,
+    txns: List<Transaction>,
+    counted: List<Transaction>,
+    onDismiss: () -> Unit,
+    onOpen: (Transaction) -> Unit,
+) {
     val list = remember(txns, query) { txns.filter(query::matches) }
-    val spent = list.filter { it.type == TxnType.DEBIT && it.category != Categorizer.SELF }.sumOf { it.amountPaise }
-    val received = list.filter { it.type == TxnType.CREDIT && it.category != Categorizer.SELF }.sumOf { it.amountPaise }
+    val sums = remember(counted, list) { list.map { it.id }.toSet().let { ids -> counted.filter { it.id in ids } } }
+    val spent = sums.filter { it.type == TxnType.DEBIT && it.category != Categorizer.SELF }.sumOf { it.amountPaise }
+    val received = sums.filter { it.type == TxnType.CREDIT && it.category != Categorizer.SELF }.sumOf { it.amountPaise }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -388,6 +395,9 @@ fun TxnDetailContent(
                 txn.accountLast4?.let { add("Account" to "•• $it") }
                 txn.upiRef?.let { add("Reference" to it) }
                 add("Type" to if (credit) "Money in" else "Money out")
+                val paidBack = splits.filter { it.txnId == txn.id && it.settledAt != null }.sumOf { it.sharePaise }
+                if (!credit && paidBack > 0) add("Counts as" to "${formatRupees((txn.amountPaise - paidBack).coerceAtLeast(0))} spent")
+                if (credit && actions.isPayback(txn)) add("Counts as" to "Paid back, not income")
             }
             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column {
@@ -516,6 +526,8 @@ class TxnActions(
     val reportWrongReading: (Transaction) -> Unit = {},
     /** Categories, most used first, for the short list in the payment details. */
     val categoryOrder: () -> List<String> = { Categorizer.all },
+    /** Whether this money received paid back a split share (see Paybacks), so it isn't income. */
+    val isPayback: (Transaction) -> Boolean = { false },
 )
 
 @Composable

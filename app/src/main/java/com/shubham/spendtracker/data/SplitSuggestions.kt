@@ -102,8 +102,10 @@ object DismissedSplitSuggestions {
         return _keys
     }
 
-    fun dismiss(context: Context, payment: Transaction) {
-        val next = keys(context).value.orEmpty() + SplitSuggestions.dismissKey(payment)
+    fun dismiss(context: Context, payment: Transaction) = dismiss(context, SplitSuggestions.dismissKey(payment))
+
+    fun dismiss(context: Context, key: String) {
+        val next = keys(context).value.orEmpty() + key
         prefs(context).edit().putStringSet(KEY, next).apply()
         _keys.value = next
     }

@@ -86,6 +86,21 @@ data class MerchantAlias(
     val name: String,
 )
 
+/**
+ * A payment the user removed, so reading its message or statement line again doesn't bring it back.
+ * See TransactionRepository.delete.
+ */
+@Entity(tableName = "removed_payments", indices = [Index("amountPaise")])
+data class RemovedPayment(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val amountPaise: Long,
+    val type: TxnType,
+    val source: TxnSource,
+    val timestamp: Long,
+    val upiRef: String?,
+    val rawText: String,
+)
+
 object Tags {
     fun parse(raw: String?): List<String> =
         raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }

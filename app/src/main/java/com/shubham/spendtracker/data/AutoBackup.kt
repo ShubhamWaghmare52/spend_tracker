@@ -72,7 +72,7 @@ object AutoBackup {
     suspend fun backUp(context: Context): Boolean = running.withLock {
         val tree = read(context).folder ?: return@withLock false
         val ok = runCatching {
-            val (csv, count) = context.spendApp.repository.backupCsv()
+            val (csv, count) = context.spendApp.repository.backupCsv(SettingsBackup.read(context))
             write(context, tree, csv.toByteArray(), LocalDate.now())
             IngestLog.log(context, "Automatic backup: $count payments")
         }.onFailure { IngestLog.error(context, "AutoBackup", it) }.isSuccess

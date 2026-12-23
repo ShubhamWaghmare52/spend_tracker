@@ -12,6 +12,7 @@ import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.shubham.spendtracker.parser.TxnType
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -36,9 +37,6 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions WHERE type = 'DEBIT' AND category != :excluded AND timestamp >= :from")
     suspend fun debitsSince(from: Long, excluded: String): List<Transaction>
-
-    @Query("SELECT COALESCE(SUM(amountPaise), 0) FROM transactions WHERE type = 'DEBIT' AND category != :excluded AND timestamp >= :from")
-    suspend fun spentSince(from: Long, excluded: String): Long
 
     // Rows the user has added a note, tags or a split to are left out: they're kept, and the re-scan merges into them.
     @Query(
@@ -80,9 +78,6 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions ORDER BY timestamp")
     suspend fun all(): List<Transaction>
-
-    @Query("SELECT COALESCE(SUM(amountPaise), 0) FROM transactions WHERE type = 'DEBIT' AND category = :category AND timestamp >= :from")
-    suspend fun spentInCategorySince(category: String, from: Long): Long
 
     @Query("SELECT * FROM transactions WHERE category = :category")
     suspend fun inCategory(category: String): List<Transaction>
@@ -163,13 +158,28 @@ interface TransactionDao {
 
     @Query("DELETE FROM merchant_aliases WHERE aliasKey = :key")
     suspend fun deleteMerchantAlias(key: String)
+
+    @Query("SELECT * FROM merchant_categories")
+    suspend fun merchantCategories(): List<MerchantCategory>
+
+    @Insert
+    suspend fun insertRemoved(r: RemovedPayment)
+
+    @Query("SELECT * FROM removed_payments WHERE amountPaise = :amountPaise AND type = :type")
+    suspend fun removedOf(amountPaise: Long, type: TxnType): List<RemovedPayment>
+
+    @Query("SELECT * FROM removed_payments")
+    suspend fun allRemoved(): List<RemovedPayment>
+
+    @Query("DELETE FROM removed_payments WHERE id = :id")
+    suspend fun deleteRemoved(id: Long)
 }
 
 data class AccountSource(val sourceApp: String, val accountLast4: String?)
 
 @Database(
-    entities = [Transaction::class, MerchantCategory::class, Split::class, UpcomingDebit::class, PayeeName::class, MerchantAlias::class],
-    version = 5,
+    entities = [Transaction::class, MerchantCategory::class, Split::class, UpcomingDebit::class, PayeeName::class, MerchantAlias::class, RemovedPayment::class],
+    version = 6,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -213,13 +223,25 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v6: payments the user removed, so a re-scan doesn't bring them back. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `removed_payments` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`amountPaise` INTEGER NOT NULL, `type` TEXT NOT NULL, `source` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, " +
+                        "`upiRef` TEXT, `rawText` TEXT NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_removed_payments_amountPaise` ON `removed_payments` (`amountPaise`)")
+            }
+        }
+
         const val SPLITS_TABLE = "CREATE TABLE IF NOT EXISTS `splits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
             "`txnId` INTEGER NOT NULL, `person` TEXT NOT NULL, `sharePaise` INTEGER NOT NULL, `settledAt` INTEGER)"
         const val SPLITS_INDEX = "CREATE INDEX IF NOT EXISTS `index_splits_txnId` ON `splits` (`txnId`)"
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "spend.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }

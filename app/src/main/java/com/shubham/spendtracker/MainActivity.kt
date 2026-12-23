@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import com.shubham.spendtracker.ui.LocalAppLocked
@@ -98,6 +99,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -352,6 +354,8 @@ class MainActivity : FragmentActivity() {
                 val statementDue = hasBank && statementState?.let { com.shubham.spendtracker.statement.StatementReminder.due(it, overview.today) } == true
                 val setCategory: (Transaction, String) -> Unit = { t, c -> app.appScope.launch { app.repository.setCategory(t, c) } }
                 val splits by app.repository.splits.collectAsStateWithLifecycle(emptyList())
+                val counted = remember(txns, splits) { com.shubham.spendtracker.data.Paybacks.counted(txns, splits) }
+                val paybacks = rememberUpdatedState(remember(txns, splits) { com.shubham.spendtracker.data.Paybacks.credits(txns, splits) })
                 val snackbar = remember { SnackbarHostState() }
                 val uiScope = rememberCoroutineScope()
                 // Categories by how often they're used, for the short list in a payment's details.
@@ -380,6 +384,7 @@ class MainActivity : FragmentActivity() {
                         renamePayee = { t, name -> app.appScope.launch { app.repository.renamePayee(t, name) } },
                         reportWrongReading = { t -> CrashReporter.sendWrongReading(context, t) },
                         categoryOrder = { categoryOrder.value },
+                        isPayback = { t -> t.id in paybacks.value },
                     )
                 }
 
@@ -472,6 +477,8 @@ class MainActivity : FragmentActivity() {
                     },
                     snackbarHost = { SnackbarHost(snackbar) },
                 ) { padding ->
+                    // Each tab keeps its search, filters and scroll position while another one is shown.
+                    val tabStates = rememberSaveableStateHolder()
                     // Pages slide in from the right over the tabs; tabs slide in the direction you move.
                     AnimatedContent(
                         targetState = page to tab,
@@ -489,14 +496,14 @@ class MainActivity : FragmentActivity() {
                         val maxContent = if (shownPage == Page.MAIN && shownTab == TAB_PAYMENTS) 1200.dp else 720.dp
                         val m = Modifier.padding(padding).fillMaxSize()
                             .wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = maxContent)
-                        when {
+                        val content = @Composable { when {
                             shownPage == Page.SORT -> SortScreen(
                                 txns,
                                 onSort = { t, c, name -> app.appScope.launch { app.repository.sortPayee(t, c, name) } },
                                 modifier = m,
                             )
                             shownPage == Page.MAIN && shownTab == TAB_BUDGETS -> BudgetsScreen(
-                                txns, budgets.orEmpty(),
+                                counted, budgets.orEmpty(),
                                 onSetBudget = { cat, paise ->
                                     Budgets.set(context, cat, paise)
                                     if (paise > 0) askNotificationPermission()
@@ -510,7 +517,7 @@ class MainActivity : FragmentActivity() {
                                 onSetUpiId = { id -> AppSettings.update(context) { it.copy(upiId = id) } },
                                 modifier = m,
                             )
-                            shownPage == Page.WRAPPED -> WrappedScreen(txns, modifier = m)
+                            shownPage == Page.WRAPPED -> WrappedScreen(counted, modifier = m)
                             shownPage == Page.SETTINGS -> SettingsScreen(
                                 settings = settings ?: AppSettings.Values(),
                                 versionName = BuildConfigVersion.name(context),
@@ -558,6 +565,7 @@ class MainActivity : FragmentActivity() {
                             )
                             shownTab == TAB_OVERVIEW -> HomeScreen(
                                 txns = txns,
+                                counted = counted,
                                 playIntro = !introPlayed,
                                 onIntroStarted = { introPlayed = true },
                                 amountsHidden = settings?.hideAmounts == true,
@@ -629,8 +637,9 @@ class MainActivity : FragmentActivity() {
                                 onPutOffBackup = { com.shubham.spendtracker.data.BackupReminder.putOff(context) },
                                 modifier = m,
                             )
-                            else -> TransactionsScreen(txns, splits, actions, m)
-                        }
+                            else -> TransactionsScreen(txns, splits, actions, m, counted)
+                        } }
+                        if (shownPage == Page.MAIN) tabStates.SaveableStateProvider(shownTab) { content() } else content()
                     }
                 }
                 }
@@ -766,7 +775,7 @@ class MainActivity : FragmentActivity() {
     private enum class Page { MAIN, SORT, SETTINGS, WRAPPED }
 
     private suspend fun exportBackup(uri: Uri) {
-        val (csv, count) = spendApp.repository.backupCsv()
+        val (csv, count) = spendApp.repository.backupCsv(com.shubham.spendtracker.data.SettingsBackup.read(this))
         val ok = runCatching {
             contentResolver.openOutputStream(uri, "wt")?.use { it.write(csv.toByteArray()) } ?: error("no stream")
         }.isSuccess
@@ -776,9 +785,10 @@ class MainActivity : FragmentActivity() {
     private suspend fun importBackup(uri: Uri) {
         val message = try {
             val text = contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } ?: error("no stream")
-            val rows = CsvBackup.read(text)
-            val added = spendApp.repository.importBackup(rows)
-            "Restored $added payments" + if (rows.size > added) " (${rows.size - added} were already here)" else ""
+            val (rows, extras) = CsvBackup.readAll(text)
+            val added = spendApp.repository.importBackup(rows, extras)
+            val settings = com.shubham.spendtracker.data.SettingsBackup.restore(this, extras)
+            "Restored $added payments" + (if (settings > 0) " and your settings" else "") + if (rows.size > added) " (${rows.size - added} were already here)" else ""
         } catch (e: IllegalArgumentException) {
             "That file isn't a Spend Tracker backup"
         } catch (e: Exception) {

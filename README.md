@@ -25,10 +25,10 @@ One payment usually produces both an SMS and a notification. They are merged int
 - **This week widget (2×2)**: the week's total with a bar for each day; today's bar turns amber or coral as you near or pass your daily limit.
 - **Foldables and tablets**: on a wide screen the tabs move to a side rail, and Payments shows the list and the open payment side by side.
 - **Sort payments**: works through uncategorised spending merchant by merchant, biggest first. People are detected and suggested as Transfers.
-- **CSV backup**: export to a spreadsheet-friendly file and import it later, skipping payments that are already there. Automatic backup can write one weekly into a folder you choose and keeps the last four.
+- **CSV backup**: export to a spreadsheet-friendly file and import it later, skipping payments that are already there. It also holds your settings, limits, budgets, and the names and categories the app has learned. Automatic backup can write one weekly into a folder you choose and keeps the last four.
 - **Split expenses**: split a payment with friends and track who owes you. Their UPI payback is matched by name and amount and ticked off automatically, and the app suggests a split when friends' payments look like equal shares.
 - **Tags and notes**: tag payments, e.g. "Goa trip", then filter and search by tag or note.
-- **Savings view**: income against spending for the last six months, with your savings rate.
+- **Savings view**: income against spending for the last six months, with your savings rate. A share a friend paid back comes off the payment instead of counting as income.
 - **Month in review**: a one-page recap of any month: the total against the month before, then the facts worth knowing.
 - **Unusual payment alerts**: a notification when a payment is much bigger than usual for that merchant, a large first payment to someone new, or late at night.
 - **App lock and privacy mode**: fingerprint or face protection (or your screen lock, on Android 11 and newer), and a one-tap switch that shows every amount as ₹••••.
@@ -120,7 +120,7 @@ Without USB, users tap **Settings → Help → Report a problem**, or **Send rep
 ## Limitations
 
 - Cash payments aren't tracked automatically (use **Add payment** on the Payments tab to log them by hand).
-- CSV and automatic backups cover payments, categories, notes, tags and splits, and are saved as plain (unencrypted) CSV files.
+- CSV and automatic backups cover payments, categories, notes, tags, splits, settings (not app lock), budgets, learned names and removed payments, and are saved as plain (unencrypted) CSV files.
 - Bank SMS formats change over time, and unusual ones may be missed or misread. Tap a payment and choose **Not a payment — remove** to drop a wrong entry.
 - Transfers between your own accounts are detected when both sides share a UPI reference, the payee is already known as yours, or a statement line names you as the other party. Card bill payments, wallet top-ups and cash deposits on a statement are marked too. Mark others as **Self transfer** by hand.
 

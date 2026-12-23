@@ -142,6 +142,8 @@ private fun isSpend(t: Transaction) = t.type == TxnType.DEBIT && t.category != C
 @Composable
 fun HomeScreen(
     txns: List<Transaction>,
+    /** [txns] as they count towards totals (see Paybacks). Sums use these; lists show the real rows. */
+    counted: List<Transaction>,
     playIntro: Boolean,
     onIntroStarted: () -> Unit,
     amountsHidden: Boolean,
@@ -190,7 +192,7 @@ fun HomeScreen(
 
     val today = insights.today
     val periodStart = startDate(period, today).millis()
-    val inPeriod = remember(txns, periodStart) { txns.filter { it.timestamp >= periodStart && it.category != Categorizer.SELF } }
+    val inPeriod = remember(counted, periodStart) { counted.filter { it.timestamp >= periodStart && it.category != Categorizer.SELF } }
     val spent = inPeriod.filter(::isSpend)
     val spentTotal = spent.sumOf { it.amountPaise }
     val receivedTotal = inPeriod.filter { it.type == TxnType.CREDIT }.sumOf { it.amountPaise }
@@ -198,9 +200,9 @@ fun HomeScreen(
     var openedAt by remember { mutableStateOf(System.currentTimeMillis()) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { openedAt = System.currentTimeMillis() }
     // Keyed by period too: on a Sunday "Today" and "Week" start at the same time.
-    val prevTotal = remember(txns, period, periodStart, today, openedAt) {
+    val prevTotal = remember(counted, period, periodStart, today, openedAt) {
         val (from, to) = previousWindow(period, today)
-        txns.filter { it.timestamp in from until to && isSpend(it) }.sumOf { it.amountPaise }
+        counted.filter { it.timestamp in from until to && isSpend(it) }.sumOf { it.amountPaise }
     }
     val ring = ringTarget(period, dailyLimit, today)
     LaunchedEffect(Unit) { if (playIntro) onIntroStarted() }
@@ -338,7 +340,7 @@ fun HomeScreen(
         Entrance(3, playIntro) {
         when (period) {
             Period.TODAY -> {
-                val today = inPeriod.sortedByDescending { it.timestamp }
+                val today = txns.filter { it.timestamp >= periodStart && it.category != Categorizer.SELF }.sortedByDescending { it.timestamp }
                 val all = txns.count { it.timestamp >= periodStart } // the full list shows self transfers too
                 SectionCard("Today's payments", trailing = if (today.size > 5) "See all $all" else null, onTrailing = {
                     listQuery = PaymentQuery("Today", periodStart, Long.MAX_VALUE)
@@ -484,7 +486,7 @@ fun HomeScreen(
     if (LocalAppLocked.current) return
 
     listQuery?.let { q ->
-        PaymentListSheet(q, txns, onDismiss = { listQuery = null; selectedBar = null }, onOpen = { detailId = it.id })
+        PaymentListSheet(q, txns, counted, onDismiss = { listQuery = null; selectedBar = null }, onOpen = { detailId = it.id })
     }
     txns.find { it.id == detailId }?.let { t ->
         TxnDetailSheet(t, splits, actions, onDismiss = { detailId = null })

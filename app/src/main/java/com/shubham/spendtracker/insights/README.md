@@ -27,6 +27,8 @@ and monthly recaps. Everything is a pure function over lists from [data](../data
 
 ## Invariants
 
+- `Savings`, `Wrapped` and `MonthlySummary` expect payments from `Paybacks.counted`, so paid-back shares are neither spending
+  nor income. `Balances`, `Upcoming`, `RecurringDetector` and `UnusualPayments` need the real rows.
 - Transfers between the user's own accounts (`Categorizer.SELF`) are left out of spending, income, repeats and
   unusual payments. `Balances` counts them, because they do change an account's balance, except
   ones whose source names no bank, such as a wallet's top-up receipt.

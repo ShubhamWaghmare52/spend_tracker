@@ -68,6 +68,7 @@ and through `TxnActions`.
 - **Amounts are paise in a `Long`.** Format them with `formatRupees` or `formatRupeesShort`, which honour
   `AmountMask.hidden`. Pass `maskable = false` only where the real value is needed, such as notifications,
   or widget content that has already applied the privacy rules. Payment search compares raw amounts instead.
+- **Sums use `counted`** (`data/Paybacks.kt`), where paid-back shares are taken off; lists show the real rows.
 - **Self transfers are not spending.** Totals exclude `Categorizer.SELF`. `PaymentQuery.matches` does not
   exclude it, so lists can show self transfers that the totals leave out.
 - **Weeks start on Sunday** (`startDate` in `HomeScreen.kt`).

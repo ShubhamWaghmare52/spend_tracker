@@ -83,6 +83,8 @@ class TransactionRepository(private val dao: TransactionDao) {
             // Bank of Baroda's credit SMS doesn't name the payer; the UPI app's notification merged into it does.
             if (settleSplits && merged.type == TxnType.CREDIT && merged.merchant != dup.merchant) settleFromCredit(merged)
             null
+        } else if (removedLike(parsed.type, parsed.amountPaise, parsed.upiRef, parsed.rawText, parsed.timestamp, sentAt).isNotEmpty()) {
+            return null
         } else {
             insertNew(parsed)
         }
@@ -223,25 +225,63 @@ class TransactionRepository(private val dao: TransactionDao) {
         }
     }
 
-    /** Removes a payment and its splits; returns the splits so [restore] can put both back. */
-    suspend fun delete(txn: Transaction): List<Split> {
+    /**
+     * Removes a payment and its splits; returns the splits so [restore] can put both back. The payment is remembered
+     * as removed, so a re-scan or statement doesn't add it again, unless another copy of it stays: then the
+     * user removed a duplicate, and the payment itself must still be readable.
+     */
+    suspend fun delete(txn: Transaction): List<Split> = ingestLock.withLock {
         val splits = dao.splitsFor(txn.id)
         dao.deleteSplitsFor(txn.id)
         dao.delete(txn)
-        return splits
+        val copyStays = dao.all().any { o ->
+            o.type == txn.type && o.amountPaise == txn.amountPaise &&
+                ((txn.upiRef != null && o.upiRef == txn.upiRef) ||
+                    (o.rawText == txn.rawText && kotlin.math.abs(o.timestamp - txn.timestamp) <= Deduper.STANDING_WINDOW_MS))
+        }
+        if (txn.source != TxnSource.MANUAL && !copyStays) {
+            dao.insertRemoved(
+                RemovedPayment(
+                    amountPaise = txn.amountPaise, type = txn.type, source = txn.source,
+                    timestamp = txn.timestamp, upiRef = txn.upiRef, rawText = txn.rawText,
+                ),
+            )
+        }
+        splits
     }
 
     /** Undoes [delete]: the payment comes back with its id, so its splits still point at it. */
-    suspend fun restore(txn: Transaction, splits: List<Split>) {
+    suspend fun restore(txn: Transaction, splits: List<Split>) = ingestLock.withLock {
+        forgetRemoved(txn)
         dao.insert(txn)
         if (splits.isNotEmpty()) dao.insertSplits(splits)
     }
 
-    /** Money spent since [from], not counting transfers between the user's own accounts. */
-    suspend fun spentSince(from: Long): Long = dao.spentSince(from, Categorizer.SELF)
+    /**
+     * Payments the user removed that this one is: the same UPI ref, or the same message at the same time. The words
+     * alone aren't enough for a message, as banks send the same ones for equal payments; a statement line has its date.
+     */
+    private suspend fun removedLike(type: TxnType, amountPaise: Long, upiRef: String?, rawText: String, timestamp: Long, sentAt: Long? = null) =
+        dao.removedOf(amountPaise, type).filter { r ->
+            fun near(t: Long) = kotlin.math.abs(t - r.timestamp) <= Deduper.WINDOW_MS
+            when {
+                upiRef != null && r.upiRef != null -> upiRef == r.upiRef
+                r.source == TxnSource.STATEMENT -> StatementImport.sameLine(r.rawText, rawText)
+                else -> r.rawText == rawText && (near(timestamp) || sentAt?.let(::near) == true)
+            }
+        }
 
-    /** Debits since [from], not counting transfers between the user's own accounts. */
-    suspend fun debitsSince(from: Long): List<Transaction> = dao.debitsSince(from, Categorizer.SELF)
+    private suspend fun forgetRemoved(t: Transaction) =
+        removedLike(t.type, t.amountPaise, t.upiRef, t.rawText, t.timestamp).forEach { dao.deleteRemoved(it.id) }
+
+    /** Money spent since [from], not counting transfers between the user's own accounts or shares friends paid back. */
+    suspend fun spentSince(from: Long): Long = debitsSince(from).sumOf { it.amountPaise }
+
+    /** Debits since [from], less what friends paid back, not counting transfers between the user's own accounts. */
+    suspend fun debitsSince(from: Long): List<Transaction> = Paybacks.net(dao.debitsSince(from, Categorizer.SELF), dao.allSplits())
+
+    /** Every payment as it counts towards spending and income (see [Paybacks.counted]). */
+    suspend fun countedOnce(): List<Transaction> = Paybacks.counted(dao.all(), dao.allSplits())
 
     /**
      * Drops SMS-derived rows inside the re-import window so an improved parser can re-read them.
@@ -676,7 +716,9 @@ class TransactionRepository(private val dao: TransactionDao) {
             // The row takes its line's new reading, so the line isn't added beside it. The payee and category stay: they may be the user's.
             reread.forEach { (row, new) -> dao.update(row.copy(amountPaise = new.parsed.amountPaise, upiRef = new.parsed.upiRef ?: row.upiRef)) }
             val taken = reread.map { it.second }
-            p.copy(add = p.add.filter { a -> taken.none { it === a } }, alreadyHere = p.alreadyHere + reread.size, stale = stale)
+            val add = p.add.filter { a -> taken.none { it === a } }
+                .filter { (new) -> removedLike(new.type, new.amountPaise, new.upiRef, new.rawText, new.timestamp).isEmpty() }
+            p.copy(add = add, alreadyHere = p.alreadyHere + p.add.size - add.size, stale = stale)
         }
         val known = knownPayeeIds(dao.all())
         for (e in plan.enrich) {
@@ -776,21 +818,84 @@ class TransactionRepository(private val dao: TransactionDao) {
         return changed
     }
 
-    /** Every payment and every split, for a backup. */
-    suspend fun backupCsv(): Pair<String, Int> {
+    /** Every payment and split, what the app has learned and [settings], for a backup. Also returns the number of payments. */
+    suspend fun backupCsv(settings: List<CsvBackup.Extra> = emptyList()): Pair<String, Int> {
         val rows = dao.all()
-        return CsvBackup.write(rows, dao.allSplits()) to rows.size
+        return CsvBackup.write(rows, dao.allSplits(), extras = settings + backupExtras()) to rows.size
     }
 
-    suspend fun spentInCategorySince(category: String, from: Long): Long = dao.spentInCategorySince(category, from)
+    private suspend fun backupExtras(): List<CsvBackup.Extra> =
+        dao.merchantCategories().map { CsvBackup.Extra(LEARNED_CATEGORY, it.merchantKey, it.category) } +
+            dao.payeeNames().map { CsvBackup.Extra(LEARNED_PAYEE, it.vpa, it.name) } +
+            dao.merchantAliases().map { CsvBackup.Extra(LEARNED_ALIAS, it.aliasKey, it.name) } +
+            dao.allRemoved().map { r ->
+                CsvBackup.Extra(REMOVED, listOf(r.type, r.amountPaise, r.source, r.timestamp, r.upiRef.orEmpty()).joinToString("|"), r.rawText)
+            }
+
+    /** Names from a backup for payees with none here, also given to their payments. */
+    private suspend fun restoreNames(extras: List<CsvBackup.Extra>) {
+        for (x in extras) when {
+            x.kind == LEARNED_PAYEE && dao.payeeName(x.key) == null -> {
+                dao.savePayeeName(PayeeName(x.key, x.value))
+                dao.renamePayee(x.key, x.value)
+            }
+            x.kind == LEARNED_ALIAS && dao.merchantAlias(x.key) == null -> {
+                dao.saveMerchantAlias(MerchantAlias(x.key, x.value))
+                renameMatchingMerchant(x.key, x.value)
+            }
+        }
+    }
+
+    /**
+     * Categories the user picked per merchant, for merchants with none in [chosenHere]. Their payments still in the
+     * category the rules gave them ([unsorted]) move too: ones newer than the backup, read from the inbox before it was restored.
+     */
+    private suspend fun restoreCategories(extras: List<CsvBackup.Extra>, chosenHere: Set<String>, unsorted: Set<Long>) {
+        val picked = extras.filter { it.kind == LEARNED_CATEGORY && it.key !in chosenHere }.associate { it.key to it.value }
+        if (picked.isEmpty()) return
+        picked.forEach { (key, category) -> dao.saveMerchantCategory(MerchantCategory(key, category)) }
+        dao.debitsWithMerchant().filter { it.id in unsorted }
+            .groupBy { picked[Categorizer.merchantKey(it.merchant)] }
+            .forEach { (category, rows) -> if (category != null) rows.map { it.id }.chunked(500).forEach { dao.setCategoryForIds(it, category) } }
+    }
+
+    /**
+     * Remembers payments removed before the backup. One the inbox scan has already brought back goes again, unless the
+     * backup itself has it or the user has added anything to it.
+     */
+    private suspend fun restoreRemoved(extras: List<CsvBackup.Extra>, inBackup: Set<Long>) {
+        for (x in extras) {
+            if (x.kind != REMOVED) continue
+            val f = x.key.split('|')
+            val r = runCatching {
+                RemovedPayment(
+                    type = TxnType.valueOf(f[0]), amountPaise = f[1].toLong(), source = TxnSource.valueOf(f[2]),
+                    timestamp = f[3].toLong(), upiRef = f[4].ifEmpty { null }, rawText = x.value,
+                )
+            }.getOrNull() ?: continue
+            if (removedLike(r.type, r.amountPaise, r.upiRef, r.rawText, r.timestamp).isNotEmpty()) continue
+            val back = dao.candidates(r.timestamp - Deduper.WINDOW_MS, r.timestamp + Deduper.WINDOW_MS, r.upiRef)
+                .filter { it.type == r.type && it.amountPaise == r.amountPaise && ((r.upiRef != null && it.upiRef == r.upiRef) || it.rawText == r.rawText) }
+            if (back.any { it.id in inBackup || it.note != null || it.tags != null || dao.splitsFor(it.id).isNotEmpty() }) continue
+            back.forEach { dao.delete(it) }
+            dao.insertRemoved(r)
+        }
+    }
+
+    /** Spent in [category] since [from], less what friends paid back. */
+    suspend fun spentInCategorySince(category: String, from: Long): Long =
+        Paybacks.net(dao.debitsSince(from, excluded = ""), dao.allSplits()).filter { it.category == category }.sumOf { it.amountPaise }
 
     /**
      * Restores rows from a backup, skipping ones already present: the same payment, even when the inbox
      * re-scan recorded it with the phone's receive time and the backup has the bank's send time.
      * A payment already here takes the backup's note, tags, splits and picked category where it has none.
-     * Categories picked in the backup are remembered for merchants with none now. Returns how many were added.
+     * Categories picked in the backup are remembered for merchants with none now. [extras] add the names, categories and
+     * removed payments the backup lists, never replacing ones here. Returns how many payments were added.
      */
-    suspend fun importBackup(backup: List<CsvBackup.Row>): Int = ingestLock.withLock {
+    suspend fun importBackup(backup: List<CsvBackup.Row>, extras: List<CsvBackup.Extra> = emptyList()): Int = ingestLock.withLock {
+        val categoriesHere = dao.merchantCategories().map { it.merchantKey }.toSet()
+        val inBackup = mutableSetOf<Long>()
         var added = 0
         val restoredRefs = mutableSetOf<String>()
         val chosenNow = mutableMapOf<String, Boolean>() // merchants with a category picked on this phone before the restore
@@ -809,6 +914,7 @@ class TransactionRepository(private val dao: TransactionDao) {
             val existing = near.firstOrNull { it.timestamp == row.timestamp && Deduper.sameRecord(it, row) }
                 ?: near.firstOrNull { Deduper.sameRecord(it, row) }
             if (existing != null) {
+                inBackup += existing.id
                 // Already here: bring back its splits if it has none (backups before 1.8 didn't keep them).
                 if (splits.isNotEmpty() && dao.splitsFor(existing.id).isEmpty()) dao.insertSplits(splits.map { it.copy(txnId = existing.id) })
                 val chosenHere = isPicked(existing) ||
@@ -822,12 +928,20 @@ class TransactionRepository(private val dao: TransactionDao) {
                 remember(row)
                 continue
             }
+            forgetRemoved(row) // restoring a payment is asking for it back
             val id = dao.insert(row.copy(id = 0))
+            inBackup += id
             if (splits.isNotEmpty()) dao.insertSplits(splits.map { it.copy(txnId = id) })
             row.upiRef?.let(restoredRefs::add)
             added++
             remember(row)
         }
+        // Names the backup lists come first: working them out from its payments only fills in the rest.
+        // A new name can change what the rules make of a payment, so which ones nobody sorted is settled before that.
+        val unsorted = if (extras.isEmpty()) emptySet() else dao.debitsWithMerchant().filterNot(::isPicked).map { it.id }.toSet()
+        restoreNames(extras)
+        restoreCategories(extras, categoriesHere, unsorted)
+        restoreRemoved(extras, inBackup)
         if (added > 0) {
             restoredRefs.forEach { linkSelfTransfer(it) }
             learnPayeeNamesLocked(inferRenames = true)
@@ -838,6 +952,12 @@ class TransactionRepository(private val dao: TransactionDao) {
     companion object {
         /** How long past its due day a notice is kept (the Overview shows it for a day or two after). */
         const val UPCOMING_KEEP_MS = 30L * 24 * 60 * 60 * 1000
+
+        // Kinds of rows a backup holds besides payments (CsvBackup.Extra); settings are in SettingsBackup.
+        private const val LEARNED_CATEGORY = "category"
+        private const val LEARNED_PAYEE = "payee name"
+        private const val LEARNED_ALIAS = "merchant name"
+        private const val REMOVED = "removed payment"
 
         private val REF_SUFFIX = Regex(""" \(ref [^)]+\)$""")
     }

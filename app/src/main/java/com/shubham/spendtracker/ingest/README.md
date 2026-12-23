@@ -46,7 +46,8 @@ Parsing rules belong in `parser`. Merging, storage and split settlement belong i
   SMS is never both a payment and a coming debit.
 - Parts of a long SMS are joined per sender before parsing (`SmsReceiver.onReceive`).
 - The same SMS can carry two timestamps: `SmsReceiver` uses `timestampMillis` and `InboxBackfill` uses
-  `Telephony.Sms.DATE`. Matching has to allow for the gap (see `Deduper.sameRecord`).
+  `Telephony.Sms.DATE`. Matching has to allow for the gap (see `Deduper.sameRecord`). The backfill also passes
+  `DATE_SENT` as `sentAt`, so an SMS that arrived late is still matched to the row stored live.
 - `InboxBackfill` passes `settleSplits = false`, so a re-scan can't settle a friend's share again.
 - `InboxBackfill` doesn't call `Notifier`, so importing old messages raises no payment alerts.
 - `IngestLog.isRepeat` only cuts log noise. A repeated notification is still parsed and ingested.

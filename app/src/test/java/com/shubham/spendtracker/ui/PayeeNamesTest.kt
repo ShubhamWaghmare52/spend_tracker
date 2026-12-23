@@ -20,6 +20,14 @@ class PayeeNamesTest {
         assertEquals("L&T Finance", d("L&TFINANCELIMITED"))
     }
 
+    @Test fun theSurnameLimStays() {
+        assertEquals("Jason Lim", d("JASON LIM"))
+        assertEquals("Airtel Payments Bank", d("AIRTEL PAYMENTS BANK LIM"))
+        assertEquals("Bundl Technologies", d("BUNDL TECHNOLOGIES PVT LIM"))
+        assertEquals("Reliance Retail", d("RELIANCE RETAIL LIM"))
+        assertEquals("Swiggy", d("SWIGGY LIM"))
+    }
+
     @Test fun cardStarGoes() {
         assertEquals("Anthropic Claude Sub", d("ANTHROPIC* CLAUDE SUB"))
     }

@@ -197,4 +197,95 @@ class DataEdgeCasesTest {
         assertEquals("Haldiram’s", NotificationParser.parseText("Google Pay", "Paid ₹250 to Haldiram’s", 1_000L)!!.merchant)
         assertEquals(50_000L, p("Your A/c XX1234 has been credited with 500.00 on 05-12-26")!!.amountPaise)
     }
+
+    @Test fun aLateSmsIsRecognisedByItsSentTimeInAReScan() = runBlocking {
+        val sent = 1_000_000L
+        val sms = row(ts = sent, raw = "Rs.500 debited from A/c XX1319")
+        val live = repo.ingest(parsed(sms))!!
+        repo.saveNote(live, "keep me", null)
+        val received = parsed(sms.copy(timestamp = sent + hour))
+        assertEquals(null, repo.ingest(received, settleSplits = false, sentAt = sent))
+        assertEquals(1, repo.allOnce().size)
+        // Another payment of the same amount, sent then too, is still its own.
+        assertTrue(repo.ingest(received.copy(rawText = "Rs.500 debited from A/c XX1319 for tea"), settleSplits = false, sentAt = sent) != null)
+        // The same words sent at another time are another payment.
+        assertTrue(repo.ingest(received.copy(timestamp = sent + 5 * hour), settleSplits = false, sentAt = sent + 5 * hour) != null)
+    }
+
+    private val day = java.time.LocalDate.of(2026, 11, 2)
+    private fun line(narration: String, paise: Long, type: TxnType = TxnType.DEBIT) =
+        com.shubham.spendtracker.statement.StatementLine(day, narration, null, paise, type, null)
+    private fun statement(vararg lines: com.shubham.spendtracker.statement.StatementLine) =
+        com.shubham.spendtracker.statement.BankStatement("Bank of Baroda", "1319", null, lines.toList())
+
+    @Test fun aPickedSelfTransferWithAReferenceSurvivesAStatementCleanup() = runBlocking {
+        val own = repo.ingest(parsed(row(paise = 49_000, type = TxnType.CREDIT, merchant = "Asha Rao", ref = "650000000601")))!!
+        repo.setCategory(own, Categorizer.SELF)
+        repo.importStatement(statement(line("PRCR/CAFE LEOPOLD/MUMBAI", 100_000)))
+        assertEquals(1, repo.importStatement(statement(line("PRCR/CAFE LEOPOLD/MUMBAI", 100_500))).stale.size)
+        repo.repairStatementSelfTransfers()
+        assertEquals(Categorizer.SELF, repo.allOnce().first { it.id == own.id }.category)
+    }
+
+    @Test fun aCreditPairedWithARemovedMisreadRowGoesBackToIncome() = runBlocking {
+        val ts = day.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val dao = db.transactions()
+        val credit = dao.insert(row(paise = 49_000, type = TxnType.CREDIT, merchant = "Asha Rao", ref = "650000000602", ts = ts, category = Categorizer.SELF))
+        dao.insert(row(paise = 49_000, merchant = "Asha Rao", ref = "650000000602", ts = ts, category = Categorizer.SELF, source = TxnSource.STATEMENT, app = "Statement: Bank of Baroda"))
+        repo.importStatement(statement(line("PRCR/CAFE LEOPOLD/MUMBAI", 100_000)))
+        assertEquals(Categorizer.INCOME, repo.allOnce().first { it.id == credit }.category)
+    }
+
+    @Test fun aSplitStatementRowTakesItsLinesNewReading() = runBlocking {
+        repo.importStatement(statement(line("PRCR/CAFE LEOPOLD/MUMBAI", 100_000)))
+        val old = repo.allOnce().single()
+        repo.split(old, listOf("Asha"))
+        val plan = repo.importStatement(statement(line("PRCR/CAFE LEOPOLD/MUMBAI", 100_500)))
+        assertEquals(0 to 1, plan.add.size to plan.alreadyHere)
+        val now = repo.allOnce().single()
+        assertEquals(old.id to 100_500L, now.id to now.amountPaise)
+        assertEquals(old.id, db.transactions().allSplits().single().txnId)
+    }
+
+    @Test fun aSplitRowWithTwoPossibleLinesOrTooSmallAnAmountIsLeftAlone() = runBlocking {
+        repo.importStatement(statement(line("PRCR/CAFE LEOPOLD/MUMBAI", 100_000)))
+        repo.split(repo.allOnce().single(), listOf("Asha"))
+        repo.importStatement(statement(line("PRCR/CAFE LEOPOLD/MUMBAI", 1_000)))
+        assertEquals(setOf(100_000L, 1_000L), repo.allOnce().map { it.amountPaise }.toSet())
+        repo.importStatement(statement(line("PRCR/CAFE LEOPOLD/MUMBAI", 200_000), line("PRCR/CAFE LEOPOLD/MUMBAI", 300_000)))
+        assertEquals(setOf(100_000L, 200_000L, 300_000L), repo.allOnce().map { it.amountPaise }.toSet())
+    }
+
+    @Test fun ofInsideANameDoesntEndIt() {
+        val app = { t: String -> NotificationParser.parseText("Google Pay", t, 1_000L)!!.merchant }
+        assertEquals("House of Candy", app("Paid ₹250 to House of Candy"))
+        assertEquals("House of Candy", app("Paid ₹250 to House of Candy using HDFC Bank"))
+        assertEquals("Asha Rao", app("Payment to Asha Rao of ₹250 is successful"))
+        val sms = { t: String -> com.shubham.spendtracker.parser.SmsParser.parse("JD-HDFCBK-S", t, 1_000L)!!.merchant }
+        assertEquals("ASHA RAO", sms("Rs.500 sent from A/c XX1234 to ASHA RAO of HDFC Bank on 02-11-26"))
+        for (amount in listOf("Rs.500", "Rs500", "INR500", "INR 500", "₹500", "amount Rs 500")) {
+            assertEquals(amount, "ASHA RAO", sms("A/c XX1234 debited, sent to ASHA RAO of $amount on 02-11-26"))
+        }
+    }
+
+    @Test fun aNameCutAtOfInABackupIsNotARename() = runBlocking {
+        val old = row(merchant = "House", source = TxnSource.NOTIFICATION, app = "Google Pay", raw = "Paid ₹500 to House of Candy")
+        repo.importBackup(listOf(CsvBackup.Row(old)))
+        assertEquals(emptyList<MerchantAlias>(), db.transactions().merchantAliases())
+    }
+
+    @Test fun aDebitCreditedToABeneficiaryIsAPayment() {
+        val parser = com.shubham.spendtracker.parser.SmsParser
+        val t = parser.parse("JD-HDFCBK-S", "Rs 5000 debited from A/c XX1234 and credited to beneficiary ASHA RAO on 02-11-26", 1_000L)!!
+        assertEquals(listOf(500_000L, TxnType.DEBIT, "ASHA RAO", "1234"), listOf(t.amountPaise, t.type, t.merchant, t.accountLast4))
+        val noName = parser.parse("JD-HDFCBK-S", "Rs 5000 debited from A/c XX1234 and credited to beneficiary A/c XX9876 on 02-11-26", 1_000L)!!
+        assertEquals(listOf(null, "1234"), listOf(noName.merchant, noName.accountLast4))
+        for (other in listOf(
+            "Beneficiary ASHA RAO added to your A/c XX1234. Rs 5000 can be sent today",
+            "Rs 5000 credited to beneficiary A/c XX9876 through NEFT from your A/c XX1234",
+        )) {
+            assertEquals(null, parser.parse("JD-HDFCBK-S", other, 1_000L))
+            assertEquals("skipped: \"beneficiary\"", parser.skipReason("JD-HDFCBK-S", other))
+        }
+    }
 }

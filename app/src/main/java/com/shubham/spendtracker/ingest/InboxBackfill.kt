@@ -22,7 +22,7 @@ object InboxBackfill {
         var notices = 0
         context.contentResolver.query(
             Telephony.Sms.Inbox.CONTENT_URI,
-            arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
+            arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.DATE_SENT),
             "${Telephony.Sms.DATE} >= ?",
             arrayOf(since.toString()),
             "${Telephony.Sms.DATE} ASC",
@@ -35,7 +35,8 @@ object InboxBackfill {
                 if (parsed == null) {
                     UpcomingParser.parse(sender, body, c.getLong(2))?.let { if (repo.saveUpcoming(it)) notices++ }
                 } else {
-                    if (repo.ingest(parsed, settleSplits = false) != null) added++
+                    val sentAt = c.getLong(3).takeIf { it > 0 }
+                    if (repo.ingest(parsed, settleSplits = false, sentAt = sentAt) != null) added++
                     imported++
                 }
             }

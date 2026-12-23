@@ -58,19 +58,24 @@ class TransactionRepository(private val dao: TransactionDao) {
      * Stores a parsed payment. Returns the new row, or null when it was merged into an existing one.
      * Re-reading old messages passes [settleSplits] false: only a payment arriving now pays a friend's
      * share back, so a re-scan can't settle a share again after the user marked it unpaid.
+     * [sentAt]: when the bank sent an SMS read from the inbox, if known. The payment may be stored under that
+     * time (see [Deduper.sameRecord]), which is far from [ParsedTxn.timestamp] when the SMS arrived late.
      */
-    suspend fun ingest(parsed: ParsedTxn, settleSplits: Boolean = true): Transaction? = ingestLock.withLock {
-        ingestLocked(parsed, settleSplits)
+    suspend fun ingest(parsed: ParsedTxn, settleSplits: Boolean = true, sentAt: Long? = null): Transaction? = ingestLock.withLock {
+        ingestLocked(parsed, settleSplits, sentAt)
     }
 
-    private suspend fun ingestLocked(parsed: ParsedTxn, settleSplits: Boolean): Transaction? {
+    private suspend fun ingestLocked(parsed: ParsedTxn, settleSplits: Boolean, sentAt: Long? = null): Transaction? {
         val window = Deduper.windowFor(parsed)
         val candidates = dao.candidates(
             from = parsed.timestamp - window,
             to = parsed.timestamp + window,
             upiRef = parsed.upiRef,
         )
-        val dup = Deduper.findDuplicate(parsed, candidates)
+        val dup = Deduper.findDuplicate(parsed, candidates) ?: sentAt?.let { sent ->
+            dao.candidates(sent - Deduper.WINDOW_MS, sent + Deduper.WINDOW_MS, upiRef = null)
+                .firstOrNull { it.type == parsed.type && it.amountPaise == parsed.amountPaise && it.rawText == parsed.rawText }
+        }
         val inserted = if (dup != null) {
             val merged = Deduper.merge(dup, parsed)
             if (merged != dup) dao.update(merged)
@@ -424,18 +429,26 @@ class TransactionRepository(private val dao: TransactionDao) {
         // Saved first, so nothing this cleanup removes is lost for good.
         if (toDelete.isNotEmpty() && backUpRemoved(toDelete.toList())) dao.deleteAll(toDelete.toList()) else toDelete.clear()
 
-        return toDelete.size + restoreFalseSelfTransfersLocked()
+        return toDelete.size + restoreFalseSelfTransfersLocked(removed = toDelete)
     }
 
     /**
      * Payments marked [Categorizer.SELF] with nothing left to back that up (no matching other half, card bill,
      * hand-entered row or payee the user filed as their own) get their category back. Returns how many changed.
+     * [removed]: rows a clean-up has just deleted, which may be the false other half of a payment that stays.
      */
-    private suspend fun restoreFalseSelfTransfersLocked(): Int {
+    private suspend fun restoreFalseSelfTransfersLocked(removed: Collection<Transaction>): Int {
         val remaining = dao.all()
         val accounts = Deduper.AccountBook.of(remaining)
         val remByRef = remaining.filter { it.upiRef != null }.groupBy { it.upiRef!! }
         val genuinePairs = remByRef.values.flatMap { Deduper.selfTransferPair(it, accounts) }.map { it.id }.toSet()
+
+        val removedByRef = removed.filter { it.upiRef != null }.groupBy { it.upiRef!! }
+        // A credit is only ever paired automatically by its UPI ref, with a debit of the same amount. With no such
+        // debit, here or just removed, the user filed it as a self transfer.
+        fun hadOtherHalf(credit: Transaction) = credit.upiRef != null &&
+            (remByRef[credit.upiRef].orEmpty() + removedByRef[credit.upiRef].orEmpty())
+                .any { it.type == TxnType.DEBIT && it.amountPaise == credit.amountPaise }
 
         val genuineSelf = mutableListOf<Transaction>()
         for (r in remaining) {
@@ -446,8 +459,7 @@ class TransactionRepository(private val dao: TransactionDao) {
                 r.source == TxnSource.MANUAL -> true
                 r.merchant == null -> true
                 r.source == TxnSource.STATEMENT && r.type == TxnType.CREDIT -> true
-                // Pairs are only ever made by UPI ref, so without one the user filed this credit themselves.
-                r.type == TxnType.CREDIT && r.upiRef == null -> true
+                r.type == TxnType.CREDIT && !hadOtherHalf(r) -> true
                 r.type == TxnType.DEBIT && Categorizer.merchantKey(r.merchant)?.let { dao.merchantCategory(it) } == Categorizer.SELF -> true
                 else -> false
             }
@@ -576,7 +588,11 @@ class TransactionRepository(private val dao: TransactionDao) {
             pair?.let { (id, name) -> if (dao.payeeName(id) == null) dao.savePayeeName(PayeeName(id, name)) }
             // A name the user gave a merchant with no UPI ID (a backup keeps the new name, not the rule).
             // Merged rows are left out: their name comes from the UPI app's notification, not from the user.
-            rawPayee?.trim()?.takeIf { inferRenames && " + " !in row.sourceApp && '@' !in it && !it.equals(merchant.trim(), ignoreCase = true) }
+            // Nor is a name an older parser cut at "of" ("House" for "House of Candy").
+            rawPayee?.trim()?.takeIf {
+                inferRenames && " + " !in row.sourceApp && '@' !in it && !it.equals(merchant.trim(), ignoreCase = true) &&
+                    !it.startsWith("${merchant.trim()} of ", ignoreCase = true)
+            }
                 ?.let { Categorizer.merchantKey(it) }
                 ?.let { key -> if (dao.merchantAlias(key) == null) dao.saveMerchantAlias(MerchantAlias(key, merchant.trim())) }
         }
@@ -653,8 +669,15 @@ class TransactionRepository(private val dao: TransactionDao) {
         backUpRemoved: suspend (List<Transaction>) -> Boolean = { true },
     ): StatementImport.Plan = ingestLock.withLock {
         // A row the user split with friends stays even when it looks stale: its shares would lose their payment.
-        val withSplits = dao.allSplits().map { it.txnId }.toSet()
-        val plan = StatementImport.plan(statement, dao.all()).let { p -> p.copy(stale = p.stale.filter { it.id !in withSplits }) }
+        val shares = dao.allSplits().groupBy({ it.txnId }, { it.sharePaise })
+        val plan = StatementImport.plan(statement, dao.all()).let { p ->
+            val (split, stale) = p.stale.partition { it.id in shares }
+            val reread = StatementImport.rereadings(split, p.add).filter { (row, new) -> shares.getValue(row.id).sum() <= new.parsed.amountPaise }
+            // The row takes its line's new reading, so the line isn't added beside it. The payee and category stay: they may be the user's.
+            reread.forEach { (row, new) -> dao.update(row.copy(amountPaise = new.parsed.amountPaise, upiRef = new.parsed.upiRef ?: row.upiRef)) }
+            val taken = reread.map { it.second }
+            p.copy(add = p.add.filter { a -> taken.none { it === a } }, alreadyHere = p.alreadyHere + reread.size, stale = stale)
+        }
         val known = knownPayeeIds(dao.all())
         for (e in plan.enrich) {
             // A cut-off UPI ID on the statement becomes the full ID, or the name a UPI app gave it.
@@ -669,7 +692,7 @@ class TransactionRepository(private val dao: TransactionDao) {
         resolveTruncatedPayeesLocked()
         val copies = removeStatementCopiesLocked(backUpRemoved, alsoRemove = plan.stale)
         if (copies == 0) return@withLock plan.copy(stale = emptyList()) // nothing to clean up, or no safety copy could be saved
-        if (plan.stale.isNotEmpty()) restoreFalseSelfTransfersLocked()
+        if (plan.stale.isNotEmpty()) restoreFalseSelfTransfersLocked(removed = plan.stale)
         plan.copy(removedCopies = copies - plan.stale.size)
     }
 

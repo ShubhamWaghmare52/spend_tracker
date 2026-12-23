@@ -64,6 +64,8 @@ Typical flow: `SmsParser.parse` or `NotificationParser.parse` -> `ParsedTxn` -> 
   quote the matched `ignore` keyword, but no other message text.
 - Setting up or ending a mandate is not a payment, except for an "initial amount" already debited
   (`SmsParser.initialCharge`).
+- A message about a "beneficiary" is skipped unless it says the user's account was debited (`debitedToBeneficiary`).
+- "of" ends a payee name only before an amount or a bank or account (`ParseUtils.OF_STOP`).
 - `UpcomingParser` accepts due dates from one day before the notice to `MAX_AHEAD_DAYS` (45) after it.
 - In `NotificationParser`, the credit group comes first in `ParseUtils.earliest`, so "paid you" reads as a credit.
 - `Deduper.findDuplicate` never merges opposite directions. A shared UPI ref with the opposite type is the other

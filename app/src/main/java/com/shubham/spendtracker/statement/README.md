@@ -75,6 +75,7 @@ the plan to the database, and `MainActivity.importStatementBytes` drives the who
   passes, each over all lines before the next starts: an earlier statement row with the same text, direction and
   amount; the same UPI reference and direction; then the same amount and direction within one day on a compatible
   account with no conflicting reference, nearest date first.
+- `StatementImport.rereadings` pairs a stored row with the new reading of the same line; used for rows with splits.
 - `Plan.stale` holds only `TxnSource.STATEMENT` rows of the same account inside the statement's dates, and is
   empty when the statement has no `last4`.
 - New rows stay inside their own statement day; a time in the narration is preferred over a made-up one.

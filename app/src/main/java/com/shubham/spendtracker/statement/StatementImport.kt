@@ -139,6 +139,19 @@ object StatementImport {
         return Plan(add, statement.lines.size - add.size, bank, enrich, stale = stale)
     }
 
+    /**
+     * Pairs of a recorded statement row in [rows] and the new row in [add] that is the same line, read with another
+     * amount. Only lines that name one of each are paired; a changed direction isn't, as it's no longer the same payment.
+     */
+    fun rereadings(rows: List<Transaction>, add: List<NewRow>): List<Pair<Transaction, NewRow>> {
+        val newByLine = add.groupBy { lineKey(it.parsed.rawText) }
+        return rows.groupBy { lineKey(it.rawText) }.mapNotNull { (key, old) ->
+            val row = old.singleOrNull() ?: return@mapNotNull null
+            val new = newByLine[key]?.singleOrNull() ?: return@mapNotNull null
+            if (key.isNotEmpty() && row.type == new.parsed.type) row to new else null
+        }
+    }
+
     /** The line as the payment's "original message": the statement's own words, without its balance. */
     fun rawText(statement: BankStatement, line: StatementLine): String =
         "${statement.bank ?: BankStatement.UNKNOWN_BANK} statement, " + lineKey(line)

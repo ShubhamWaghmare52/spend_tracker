@@ -6,9 +6,21 @@ object SmsParser {
         """\b(otp|one time password|verification code|will be (?:auto(?:matically)?[- ]?)?debited|will be deducted|will be credited|to be credited|will be refunded|is due|due on|due date|minimum amount|""" +
             """requested|request|collect|failed|declined|unsuccessful|pre-approved|apply now|offer|emi of|""" +
             """has been registered|will be processed|ensure sufficient|penal|voucher|claim|unlock|""" +
-            """congrat\w*|lifetime free|get card|beneficiary)\b""",
+            """congrat\w*|lifetime free|get card)\b""",
         RegexOption.IGNORE_CASE,
     )
+
+    // Adding a beneficiary moves no money, and "credited to beneficiary" alone confirms a transfer whose debit has its
+    // own SMS. One that also says the user's account was debited is that debit.
+    private val beneficiary = Regex("""\bbeneficiary\b""", RegexOption.IGNORE_CASE)
+    private val debitedToBeneficiary = Regex(
+        """\bdebited\s+from\s+(?:your\s+)?(?:[a-z]+\s+){0,3}(?:a/?c|acct|account)\b.{0,60}?\bcredited\s+to\s+(?:the\s+)?beneficiary\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** The words that show [text] isn't a payment, or null when nothing does. */
+    private fun ignored(text: String): String? =
+        ignore.find(text)?.value ?: beneficiary.find(text)?.value?.takeIf { !debitedToBeneficiary.containsMatchIn(text) }
 
     // The card company confirming a bill payment: the money left the user's bank (already
     // recorded there) and moved to their card. It's neither income nor new spending.
@@ -66,7 +78,7 @@ object SmsParser {
     fun parse(sender: String, body: String, timestamp: Long): ParsedTxn? {
         val text = body.replace(Regex("""\s+"""), " ").trim()
         if (phoneSender.matches(sender.trim()) || promoSender.containsMatchIn(sender.trim())) return null
-        if (ignore.containsMatchIn(text) || cardBillAck.containsMatchIn(text) || !bankContext.containsMatchIn(text)) return null
+        if (ignored(text) != null || cardBillAck.containsMatchIn(text) || !bankContext.containsMatchIn(text)) return null
         if (mandateSetup.containsMatchIn(text)) return initialCharge(sender, body, text, timestamp)
 
         val type = ParseUtils.earliest(text, TxnType.DEBIT to debit, TxnType.CREDIT to credit) ?: return null
@@ -101,7 +113,7 @@ object SmsParser {
         val text = body.replace(Regex("""\s+"""), " ").trim()
         if (phoneSender.matches(sender.trim())) return "personal number"
         if (promoSender.containsMatchIn(sender.trim())) return "promotional sender"
-        ignore.find(text)?.let { return "skipped: \"${it.value.lowercase()}\"" }
+        ignored(text)?.let { return "skipped: \"${it.lowercase()}\"" }
         if (cardBillAck.containsMatchIn(text)) return "card bill payment received"
         if (!bankContext.containsMatchIn(text)) return "no account mentioned"
         if (mandateSetup.containsMatchIn(text)) return "autopay or mandate set-up"

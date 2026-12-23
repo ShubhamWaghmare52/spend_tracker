@@ -72,19 +72,40 @@ object AutoBackup {
     suspend fun backUp(context: Context): Boolean = running.withLock {
         val tree = read(context).folder ?: return@withLock false
         val ok = runCatching {
-            val resolver = context.contentResolver
             val (csv, count) = context.spendApp.repository.backupCsv()
-            val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            val name = "$PREFIX${LocalDate.now()}.csv"
-            backups(context, tree).filter { it.second == name }.forEach { DocumentsContract.deleteDocument(resolver, it.first) }
-            val file = DocumentsContract.createDocument(resolver, parent, "text/csv", name) ?: error("couldn't create $name")
-            resolver.openOutputStream(file)?.use { it.write(csv.toByteArray()) } ?: error("couldn't write $name")
-            backups(context, tree).sortedByDescending { it.second }.drop(KEEP).forEach { DocumentsContract.deleteDocument(resolver, it.first) }
+            write(context, tree, csv.toByteArray(), LocalDate.now())
             IngestLog.log(context, "Automatic backup: $count payments")
         }.onFailure { IngestLog.error(context, "AutoBackup", it) }.isSuccess
         prefs(context).edit().putLong("last_at", System.currentTimeMillis()).putBoolean("last_ok", ok).apply()
         _state.value = read(context)
         ok
+    }
+
+    /**
+     * Writes [today]'s backup, then removes the day's earlier one: if writing fails, that one is still there.
+     * A folder that already has the name gives the new file another ("… (1).csv"), so it's renamed afterwards
+     * where the folder allows it.
+     */
+    internal fun write(context: Context, tree: Uri, csv: ByteArray, today: LocalDate) {
+        val resolver = context.contentResolver
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val name = "$PREFIX$today.csv"
+        val earlier = backups(context, tree).filter { it.second.startsWith("$PREFIX$today") }.map { it.first }
+        val file = DocumentsContract.createDocument(resolver, parent, "text/csv", name) ?: error("couldn't create $name")
+        try {
+            resolver.openOutputStream(file)?.use { it.write(csv) } ?: error("couldn't write $name")
+        } catch (e: Exception) {
+            // Half a file would count as the newest backup.
+            if (file !in earlier) runCatching { DocumentsContract.deleteDocument(resolver, file) }
+            throw e
+        }
+        // The backup is safe now; tidying up after it can't make it a failed one.
+        runCatching {
+            val replaced = earlier.filter { it != file }
+            replaced.forEach { DocumentsContract.deleteDocument(resolver, it) }
+            if (replaced.isNotEmpty()) runCatching { DocumentsContract.renameDocument(resolver, file, name) }
+            backups(context, tree).sortedByDescending { it.second }.drop(KEEP).forEach { DocumentsContract.deleteDocument(resolver, it.first) }
+        }.onFailure { IngestLog.error(context, "AutoBackup tidy-up", it) }
     }
 
     /** This app's backups in the folder, as (document, file name). */

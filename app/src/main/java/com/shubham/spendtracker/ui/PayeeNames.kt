@@ -1,5 +1,7 @@
 package com.shubham.spendtracker.ui
 
+import com.shubham.spendtracker.parser.Categorizer
+
 /**
  * How a payee reads on screen. Banks send names in capitals, cut short and with company endings
  * ("AIRTEL PAYMENTS BANK LIMI", "L&TFINANCELIMITED"); UPI apps often give only a UPI ID. The stored
@@ -38,7 +40,10 @@ object PayeeNames {
 
         var s = name.replace(star, " ").replace(spaces, " ").trim()
         s = gluedInitialism.replace(s) { "${it.groupValues[1]} " }
-        val stripped = s.replace(companyEnding, "").replace(trailingPrivate, "").trim(' ', ',', '.', '-')
+        // "JASON LIM": a surname, not a cut-off "Limited". Longer names and known shops are companies.
+        val surname = s.endsWith(" lim", ignoreCase = true) && s.count { it == ' ' } == 1 &&
+            Categorizer.looksLikePerson(s) && Categorizer.ruleCategory(s) == null
+        val stripped = (if (surname) s else s.replace(companyEnding, "")).replace(trailingPrivate, "").trim(' ', ',', '.', '-')
         if (stripped.length >= 2) s = stripped
         return if (s.none { it.isLowerCase() } || s.none { it.isUpperCase() }) titleCase(s) else s
     }

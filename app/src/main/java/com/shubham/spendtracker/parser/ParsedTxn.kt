@@ -47,11 +47,15 @@ internal object ParseUtils {
         groups.mapNotNull { (type, re) -> re.find(text)?.let { type to it.range.first } }
             .minByOrNull { it.second }?.first
 
+    // "of" ends a name before an amount or the payee's bank ("to ASHA RAO of Rs.500", "… of HDFC Bank"), but not inside one ("House of Candy").
+    private const val OF_STOP =
+        """of\b(?=\s*(?:$|(?:rs|inr)(?:\b|\d)|₹|\d|(?:your|amount|amt)\b)|(?:\s+(?!(?:on|via|using|from|by|upi|at|for|if)\b)[a-z]+){0,2}\s+(?:bank|a/?c|acct|account|card)\b)"""
+
     private val stopAhead =
-        """(?=\s+(?:on|ref|refno|upi|via|using|for|avl|if|not|txn|thru|dated|at|of|with|is|has|was|from|by|utr|total|bal|dr|cr|call|umrn)\b|\s*[,;()|]|\.(?=(?:rrn|ref|avl|bal|upi)\b)|\.\s|\.?$|\s+\d{2}[-/])"""
+        """(?=\s+$OF_STOP|\s+(?:on|ref|refno|upi|via|using|for|avl|if|not|txn|thru|dated|at|with|is|has|was|from|by|utr|total|bal|dr|cr|call|umrn)\b|\s*[,;()|]|\.(?=(?:rrn|ref|avl|bal|upi)\b)|\.\s|\.?$|\s+\d{2}[-/])"""
 
     private val skipCandidate = Regex(
-        """^(?:your\b|a/?c\b|ac\b|acct|account|card|you\b|xx|\*|x\d|\d{1,2}[-/]|the\b|bank\b|upi\b|imps\b|neft\b|rtgs\b|\d+$|rs\.?\s*:?\s*\d|inr\b|₹)""",
+        """^(?:your\b|a/?c\b|ac\b|acct|account|card|beneficiary\b|you\b|xx|\*|x\d|\d{1,2}[-/]|the\b|bank\b|upi\b|imps\b|neft\b|rtgs\b|\d+$|rs\.?\s*:?\s*\d|inr\b|₹)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -71,7 +75,7 @@ internal object ParseUtils {
     fun findParty(text: String, prepositions: List<String>): String? {
         val re = Regex(
             // A whole VPA first: merchant VPAs like "shopname.eazypay@icici" run past the 40-char name limit.
-            """\b(?:${prepositions.joinToString("|")})[\s:]+(?:vpa\s+|upi\s+id\s+|merchant\s+)?""" +
+            """\b(?:${prepositions.joinToString("|")})[\s:]+(?:vpa\s+|upi\s+id\s+|merchant\s+|beneficiary\s+)?""" +
                 """([A-Za-z0-9][A-Za-z0-9._\-]{1,63}@[A-Za-z0-9]{2,20}|[A-Za-z0-9][A-Za-z0-9 .&'’_@*/\-]{1,40}?)$stopAhead""",
             RegexOption.IGNORE_CASE,
         )

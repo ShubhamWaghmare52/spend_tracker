@@ -903,6 +903,7 @@ class TransactionRepository(private val dao: TransactionDao) {
         fun isPicked(t: Transaction) = t.category != Categorizer.categorize(t.type, t.merchant, t.rawText)
         // "Other" in a backup is usually a payment nobody sorted, or one the rules didn't know yet.
         suspend fun remember(row: Transaction) {
+            if (extras.isNotEmpty()) return // backups from 1.19.0 on list the choices themselves
             if (row.type != TxnType.DEBIT || row.category == Categorizer.OTHER || !isPicked(row)) return
             // With a UPI ref, Self transfer may come from pairing it with its other half or its refund, not from the user.
             if (row.category == Categorizer.SELF && row.upiRef != null) return
@@ -922,7 +923,13 @@ class TransactionRepository(private val dao: TransactionDao) {
                 val filled = existing.copy(
                     note = existing.note ?: row.note,
                     tags = existing.tags ?: row.tags,
-                    category = if (!chosenHere && row.category != Categorizer.OTHER && isPicked(row)) row.category else existing.category,
+                    // The backup's row may have been merged with a UPI app's notification or a statement since.
+                    merchant = existing.merchant ?: row.merchant,
+                    accountLast4 = existing.accountLast4 ?: row.accountLast4,
+                    upiRef = existing.upiRef ?: row.upiRef,
+                    sourceApp = if (row.sourceApp.startsWith("${existing.sourceApp} + ")) row.sourceApp else existing.sourceApp,
+                    // Nobody picked one here, and the backup's may come from a better name than the message gives.
+                    category = if (!chosenHere && row.category != Categorizer.OTHER) row.category else existing.category,
                 )
                 if (filled != existing) dao.update(filled)
                 remember(row)
@@ -944,7 +951,7 @@ class TransactionRepository(private val dao: TransactionDao) {
         restoreRemoved(extras, inBackup)
         if (added > 0) {
             restoredRefs.forEach { linkSelfTransfer(it) }
-            learnPayeeNamesLocked(inferRenames = true)
+            learnPayeeNamesLocked(inferRenames = extras.isEmpty())
         }
         added
     }

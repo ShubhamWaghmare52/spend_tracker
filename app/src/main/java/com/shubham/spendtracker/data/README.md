@@ -75,12 +75,13 @@ database; the other files hold preferences, spending alerts, split matching and 
   now reads with another amount, its split row takes that amount, unless the shares add up to more.
 - Statement clean-up turns a credit back from Self transfer only when a debit with its UPI ref and amount exists or
   was just removed. Without one, the user filed it.
-- `importBackup` never replaces what is on the phone: a payment already here takes the backup's note, tags and
-  splits only where it has none, and its category only if none was picked. Picked debit categories are remembered
+- `importBackup` never replaces what is on the phone: a payment already here takes the backup's note, tags,
+  splits, payee, account and UPI ref only where it has none, and its category only if none was picked. Picked debit categories are remembered
   for merchants that have none, except "Other", and Self transfer on a payment with a UPI ref (that may be automatic).
 - `delete` remembers a payment in `removed_payments`, so `ingest` and `importStatement` don't add it again. It isn't
   remembered when it was added by hand or when another copy of it stays. An SMS payment with no UPI ref can still come
   back from a bank statement, as nothing ties the two together. `restore` and `importBackup` forget it.
+- A backup with `Extra` rows lists the picked categories and renames; they are guessed from the payments only for older ones.
 - A restore changes a setting only where the phone has the default, and never turns on app lock.
 - `setCategory` on a debit with a usable merchant applies to every debit to that merchant. On a credit it changes
   that row only.

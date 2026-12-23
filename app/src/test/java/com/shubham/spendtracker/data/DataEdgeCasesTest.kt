@@ -433,6 +433,30 @@ class DataEdgeCasesTest {
         }
     }
 
+    @Test fun aBackupThatListsTheChoicesIsntGuessedFrom() = runBlocking {
+        val r = CsvBackup.Row(row(merchant = "Corner Shop", category = "Health", raw = "Rs.500 debited from A/c XX1319 to CORNER on 02-11-26"))
+        repo.importBackup(listOf(r), listOf(CsvBackup.Extra("category", "teastall", "Food")))
+        assertEquals(listOf("teastall"), db.transactions().merchantCategories().map { it.merchantKey })
+        assertEquals(emptyList<MerchantAlias>(), db.transactions().merchantAliases())
+        // An older backup lists none, so they're worked out from its payments.
+        freshRepo { there, d ->
+            there.importBackup(listOf(r))
+            assertEquals("Health", d.transactions().merchantCategory("cornershop"))
+            assertEquals("Corner Shop", d.transactions().merchantAlias("corner"))
+        }
+    }
+
+    @Test fun aRestoreFillsInWhatAReadSmsLacks() = runBlocking {
+        val sms = row(merchant = null, last4 = null, raw = "Rs.500 debited")
+        repo.ingest(parsed(sms))
+        val full = sms.copy(merchant = "Swiggy", accountLast4 = "1319", upiRef = "650000000801", category = "Food", sourceApp = "JD-BOBSMS-S + Google Pay")
+        repo.importBackup(listOf(CsvBackup.Row(full)))
+        assertEquals(full, repo.allOnce().single().copy(id = 0))
+        // What's known here stays.
+        repo.importBackup(listOf(CsvBackup.Row(full.copy(merchant = "Zomato", category = "Shopping", sourceApp = "JD-BOBSMS-S"))))
+        assertEquals("Swiggy" to "JD-BOBSMS-S + Google Pay", repo.allOnce().single().let { it.merchant to it.sourceApp })
+    }
+
     @Test fun aBackupNeverReplacesNamesAndCategoriesPickedHere() = runBlocking {
         repo.setCategory(repo.ingest(parsed(row(merchant = "Corner Shop")))!!, "Food")
         repo.importBackup(emptyList(), listOf(CsvBackup.Extra("category", "cornershop", "Health"), CsvBackup.Extra("from the future", "x", "y")))

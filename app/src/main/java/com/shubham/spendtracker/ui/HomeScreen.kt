@@ -182,13 +182,13 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     var period by rememberSaveable { mutableStateOf(Period.WEEK) }
-    var editingLimit by remember { mutableStateOf(false) }
-    var editingLowBalance by remember { mutableStateOf(false) }
-    var addingPayment by remember { mutableStateOf<ManualPayment?>(null) }
+    var editingLimit by rememberSaveable { mutableStateOf(false) }
+    var editingLowBalance by rememberSaveable { mutableStateOf(false) }
+    var addingPayment by rememberSaveable(stateSaver = ManualPaymentSaver) { mutableStateOf<ManualPayment?>(null) }
     var dismissingUpcoming by remember { mutableStateOf<com.shubham.spendtracker.data.UpcomingDebit?>(null) }
     var listQuery by remember { mutableStateOf<PaymentQuery?>(null) }
     var selectedBar by remember { mutableStateOf<Int?>(null) }
-    var detailId by remember { mutableStateOf<Long?>(null) }
+    var detailId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val today = insights.today
     val periodStart = startDate(period, today).millis()
@@ -483,44 +483,49 @@ fun HomeScreen(
     }
 
     // Sheets and dialogs are separate windows above the lock screen: leave them out while locked.
-    if (LocalAppLocked.current) return
-
-    listQuery?.let { q ->
-        PaymentListSheet(q, txns, counted, onDismiss = { listQuery = null; selectedBar = null }, onOpen = { detailId = it.id })
-    }
-    txns.find { it.id == detailId }?.let { t ->
-        TxnDetailSheet(t, splits, actions, onDismiss = { detailId = null })
-    }
-    addingPayment?.let { initial ->
-        AddPaymentDialog(
-            initial,
-            accounts = insights.balances,
-            onDismiss = { addingPayment = null },
-            onSave = { actions.addPayment(it); addingPayment = null },
-        )
-    }
-    if (editingLowBalance) {
-        AmountDialog(
-            "Alert when a balance drops below",
-            lowBalance,
-            "Turn off alert",
-            onDismiss = { editingLowBalance = false },
-            onSave = { onSetLowBalance(it); editingLowBalance = false },
-        )
-    }
-    if (editingLimit) {
-        LimitDialog(dailyLimit, onDismiss = { editingLimit = false }, onSave = { onSetLimit(it); editingLimit = false })
-    }
-    dismissingUpcoming?.let { notice ->
-        AlertDialog(
-            onDismissRequest = { dismissingUpcoming = null },
-            title = { Text(payeeName(notice.payee) ?: "Automatic debit") },
-            text = { Text("Hide this ${formatRupees(notice.amountPaise)} notice if it was already paid or cancelled.") },
-            confirmButton = {
-                TextButton(onClick = { onDismissUpcoming(notice); dismissingUpcoming = null }) { Text("Already paid / hide") }
-            },
-            dismissButton = { TextButton(onClick = { dismissingUpcoming = null }) { Text("Keep") } },
-        )
+    WhenUnlocked {
+        listQuery?.let { q ->
+            PaymentListSheet(q, txns, counted, onDismiss = { listQuery = null; selectedBar = null }, onOpen = { detailId = it.id })
+        }
+        txns.find { it.id == detailId }?.let { t ->
+            TxnDetailSheet(
+                t, splits, actions,
+                onDismiss = { detailId = null },
+                // The list sheet would cover the "Undo" message.
+                onRemoved = { detailId = null; listQuery = null; selectedBar = null },
+            )
+        }
+        addingPayment?.let { initial ->
+            AddPaymentDialog(
+                initial,
+                accounts = insights.balances,
+                onDismiss = { addingPayment = null },
+                onSave = { actions.addPayment(it); addingPayment = null },
+            )
+        }
+        if (editingLowBalance) {
+            AmountDialog(
+                "Alert when a balance drops below",
+                lowBalance,
+                "Turn off alert",
+                onDismiss = { editingLowBalance = false },
+                onSave = { onSetLowBalance(it); editingLowBalance = false },
+            )
+        }
+        if (editingLimit) {
+            LimitDialog(dailyLimit, onDismiss = { editingLimit = false }, onSave = { onSetLimit(it); editingLimit = false })
+        }
+        dismissingUpcoming?.let { notice ->
+            AlertDialog(
+                onDismissRequest = { dismissingUpcoming = null },
+                title = { Text(payeeName(notice.payee) ?: "Automatic debit") },
+                text = { Text("Hide this ${formatRupees(notice.amountPaise)} notice if it was already paid or cancelled.") },
+                confirmButton = {
+                    TextButton(onClick = { onDismissUpcoming(notice); dismissingUpcoming = null }) { Text("Already paid / hide") }
+                },
+                dismissButton = { TextButton(onClick = { dismissingUpcoming = null }) { Text("Keep") } },
+            )
+        }
     }
 }
 

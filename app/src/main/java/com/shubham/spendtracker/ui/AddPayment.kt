@@ -1,5 +1,6 @@
 package com.shubham.spendtracker.ui
 
+import androidx.compose.runtime.saveable.listSaver
 import com.shubham.spendtracker.parser.sourceLabel
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.animation.animateContentSize
@@ -89,6 +90,15 @@ internal fun paymentFor(gap: BalanceGap): ManualPayment {
     )
 }
 
+/** Keeps the payment being filled in when the screen is turned. */
+internal val ManualPaymentSaver = listSaver<ManualPayment?, Any?>(
+    save = { p -> p?.let { listOf(it.type.name, it.amountPaise, it.name, it.timestamp, it.bank, it.last4) }.orEmpty() },
+    restore = { v ->
+        if (v.isEmpty()) null
+        else ManualPayment(TxnType.valueOf(v[0] as String), v[1] as Long, v[2] as String?, v[3] as Long, v[4] as String?, v[5] as String?)
+    },
+)
+
 private fun accountLabel(bank: String, last4: String?) = bank + (last4?.let { " ••$it" } ?: "")
 
 /** Form for a payment no SMS or notification announced. */
@@ -100,16 +110,16 @@ fun AddPaymentDialog(
     onDismiss: () -> Unit,
     onSave: (ManualPayment) -> Unit,
 ) {
-    var type by remember { mutableStateOf(initial.type) }
-    var amount by remember {
+    var type by rememberSaveable { mutableStateOf(initial.type) }
+    var amount by rememberSaveable {
         mutableStateOf(
             if (initial.amountPaise > 0) initial.amountPaise.toBigDecimal().movePointLeft(2).stripTrailingZeros().toPlainString() else "",
         )
     }
-    var name by remember { mutableStateOf(initial.name.orEmpty()) }
-    var timestamp by remember { mutableStateOf(initial.timestamp) }
-    var account by remember { mutableStateOf(initial.bank?.let { it to initial.last4 }) }
-    var pickingDate by remember { mutableStateOf(false) }
+    var name by rememberSaveable { mutableStateOf(initial.name.orEmpty()) }
+    var timestamp by rememberSaveable { mutableStateOf(initial.timestamp) }
+    var account by rememberSaveable { mutableStateOf(initial.bank?.let { it to initial.last4 }) }
+    var pickingDate by rememberSaveable { mutableStateOf(false) }
     val paise = amount.toBigDecimalOrNull()?.movePointRight(2)?.toLong()?.takeIf { it > 0 }
 
     AlertDialog(

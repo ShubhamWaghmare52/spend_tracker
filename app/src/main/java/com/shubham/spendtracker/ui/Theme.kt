@@ -253,6 +253,14 @@ fun formatRupees(paise: Long, maskable: Boolean = true): String {
     return if (paise % 100 == 0L) s.removeSuffix(".00") else s
 }
 
+private val messageAmount = Regex("""(?:rs\.?|inr|₹)\s*:?\s*[0-9][0-9,]*(?:\.[0-9]+)?""", RegexOption.IGNORE_CASE)
+private val bareMessageAmount = Regex("""\b((?:debited|credited)\s+(?:by|for|with)\s+)[0-9][0-9,]*(?:\.[0-9]+)?""", RegexOption.IGNORE_CASE)
+
+/** A message as the bank or app sent it, without its amounts and balances in privacy mode. */
+fun shownMessage(text: String): String =
+    if (!AmountMask.hidden) text
+    else text.replace(messageAmount, AmountMask.MASKED).replace(bareMessageAmount) { it.groupValues[1] + AmountMask.MASKED }
+
 /** Whole rupees (₹2,758) for totals, charts and alerts; exact amounts stay on individual payments. */
 fun formatRupeesShort(paise: Long, maskable: Boolean = true): String =
     formatRupees(Math.round(paise / 100.0) * 100, maskable)
@@ -266,9 +274,8 @@ private val fullFmt = DateTimeFormatter.ofPattern("EEEE, d MMM yyyy · h:mm a")
 fun formatDateTime(ts: Long): String = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).format(fullFmt)
 
 /** "Today", "Yesterday", or "Tue 20 Oct". */
-fun relativeDay(ts: Long): String {
+fun relativeDay(ts: Long, today: java.time.LocalDate = java.time.LocalDate.now()): String {
     val d = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).toLocalDate()
-    val today = java.time.LocalDate.now()
     return when (d) {
         today -> "Today"
         today.minusDays(1) -> "Yesterday"

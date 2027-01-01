@@ -1,5 +1,9 @@
 package com.shubham.spendtracker.ui
 
+import java.time.LocalDate
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -141,7 +145,7 @@ fun amountColor(t: Transaction) =
     if (t.type == TxnType.CREDIT) CreditGreen else MaterialTheme.colorScheme.onSurface
 
 @Composable
-fun TxnRow(t: Transaction, onClick: () -> Unit, showDay: Boolean = false, selected: Boolean = false) {
+fun TxnRow(t: Transaction, onClick: () -> Unit, showDay: Boolean = false, selected: Boolean = false, today: LocalDate = LocalDate.now()) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -165,7 +169,7 @@ fun TxnRow(t: Transaction, onClick: () -> Unit, showDay: Boolean = false, select
                 buildString {
                     append(t.category)
                     append(" · ")
-                    if (showDay) append(relativeDay(t.timestamp)).append(", ")
+                    if (showDay) append(relativeDay(t.timestamp, today)).append(", ")
                     // A statement gives the day, not the time.
                     if (t.source == TxnSource.STATEMENT) append("from statement") else append(formatTime(t.timestamp))
                     t.tagList.firstOrNull()?.let { append(" · #").append(it) }
@@ -192,7 +196,7 @@ fun TxnRow(t: Transaction, onClick: () -> Unit, showDay: Boolean = false, select
 /** Asks for a rupee amount. Saving 0 (via [removeLabel]) clears it. */
 @Composable
 fun AmountDialog(title: String, current: Long, removeLabel: String, onDismiss: () -> Unit, onSave: (Long) -> Unit) {
-    var text by remember { mutableStateOf(if (current > 0) (current / 100).toString() else "") }
+    var text by rememberSaveable { mutableStateOf(if (current > 0) (current / 100).toString() else "") }
     val rupees = text.toLongOrNull()
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -298,7 +302,11 @@ fun TxnDetailSheet(
     splits: List<Split>,
     actions: TxnActions,
     onDismiss: () -> Unit,
+    onRemoved: () -> Unit = onDismiss,
 ) {
+    // The sheet is a window of its own, which forgets what was typed in it when it's taken down for the app
+    // lock. Keeping that with the screen instead brings it back (see WhenUnlocked).
+    val screenState = LocalSaveableStateRegistry.current
     // Open fully expanded: a half-open sheet snaps back down whenever its content grows
     // (e.g. revealing the original message), which loses the user's scroll position.
     ModalBottomSheet(
@@ -306,13 +314,15 @@ fun TxnDetailSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        TxnDetailContent(txn, splits, actions, onDismiss)
+        CompositionLocalProvider(LocalSaveableStateRegistry provides screenState) {
+            TxnDetailContent(txn, splits, actions, onRemoved)
+        }
     }
 }
 
 /**
  * A payment's details: the body of the detail sheet on phones, and the right-hand pane of the
- * Payments tab on wide screens. [onDismiss] runs after the payment is removed.
+ * Payments tab on wide screens. [onRemoved] runs after the payment is removed.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -320,11 +330,11 @@ fun TxnDetailContent(
     txn: Transaction,
     splits: List<Split>,
     actions: TxnActions,
-    onDismiss: () -> Unit,
+    onRemoved: () -> Unit,
     modifier: Modifier = Modifier,
 ) = key(txn.id) {
-    var showRaw by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf(false) }
+    var showRaw by rememberSaveable { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
     val credit = txn.type == TxnType.CREDIT
     val rawMessage = remember { BringIntoViewRequester() }
     LaunchedEffect(showRaw) { if (showRaw) rawMessage.bringIntoView() }
@@ -356,7 +366,7 @@ fun TxnDetailContent(
                         }
                         DropdownMenuItem(
                             text = { Text("Not a payment — remove", color = MaterialTheme.colorScheme.error) },
-                            onClick = { menuOpen = false; actions.delete(txn); onDismiss() },
+                            onClick = { menuOpen = false; actions.delete(txn); onRemoved() },
                         )
                     }
                 }
@@ -460,11 +470,11 @@ fun TxnDetailContent(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.bringIntoViewRequester(rawMessage),
                 ) {
-                    Text(txn.rawText, Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall)
+                    Text(shownMessage(txn.rawText), Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
-    if (renaming && !LocalAppLocked.current) {
+    if (renaming) {
         RenamePayeeDialog(
             current = payeeName(txn.merchant) ?: txn.merchant.orEmpty(),
             rawMerchant = txn.merchant,
@@ -481,7 +491,7 @@ private fun RenamePayeeDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
-    var text by remember { mutableStateOf(current) }
+    var text by rememberSaveable { mutableStateOf(current) }
     val trimmed = text.trim()
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -541,8 +551,8 @@ private fun SectionTitle(title: String, subtitle: String? = null) {
 
 @Composable
 private fun NoteAndTags(txn: Transaction, actions: TxnActions) {
-    var note by remember(txn.id) { mutableStateOf(txn.note.orEmpty()) }
-    var tags by remember(txn.id) { mutableStateOf(txn.tags.orEmpty().replace(",", ", ")) }
+    var note by rememberSaveable(txn.id) { mutableStateOf(txn.note.orEmpty()) }
+    var tags by rememberSaveable(txn.id) { mutableStateOf(txn.tags.orEmpty().replace(",", ", ")) }
     val changed = note.trim() != txn.note.orEmpty() || Tags.join(Tags.parse(tags)) != txn.tags
     Column(Modifier.fillMaxWidth()) {
         SectionTitle("Note and tags", "Tags group payments across categories, e.g. a trip or an event")
@@ -571,7 +581,7 @@ private fun NoteAndTags(txn: Transaction, actions: TxnActions) {
 
 @Composable
 private fun SplitSection(txn: Transaction, splits: List<Split>, knownFriends: List<String>, actions: TxnActions) {
-    var asking by remember { mutableStateOf(false) }
+    var asking by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         if (splits.isEmpty()) {
             SectionTitle("Split", "Paid for friends? Track who owes you. Their UPI payback is matched automatically.")
@@ -634,8 +644,8 @@ private fun SplitDialog(
     val initiallyIncludesSelf = remember(current, txn.amountPaise) {
         current.isEmpty() || current.sumOf { it.sharePaise } < txn.amountPaise - current.size
     }
-    var names by remember { mutableStateOf(currentNames.joinToString(", ")) }
-    var includeSelf by remember { mutableStateOf(initiallyIncludesSelf) }
+    var names by rememberSaveable { mutableStateOf(currentNames.joinToString(", ")) }
+    var includeSelf by rememberSaveable { mutableStateOf(initiallyIncludesSelf) }
     val people = names.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
     val divisor = if (includeSelf) people.size + 1 else people.size.coerceAtLeast(1)
     val share = if (people.isEmpty()) 0 else txn.amountPaise / divisor

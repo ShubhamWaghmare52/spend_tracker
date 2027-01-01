@@ -47,6 +47,8 @@ the plan to the database, and `MainActivity.importStatementBytes` drives the who
   (`NewRow`), `alreadyHere`, `bank`, `enrich` (`Enrichment`) and `stale`. `removedCopies` is filled in later
   by the repository.
 - `StatementImport.rawText(statement, line)`: the text stored as a statement payment's original message.
+- `StatementImport.sameLine(a, b)`: whether two such texts are the same statement line.
+- `StatementImport.cardCopies(rows)`: statement rows already recorded from a card SMS.
 - `StatementReminder` (`StatementReminder.kt`): `state`, `imported`, `putOff` and `due` for the monthly
   "import a statement" suggestion.
 
@@ -71,10 +73,11 @@ the plan to the database, and `MainActivity.importStatementBytes` drives the who
 - `rawText` has the form `<bank> statement, <date>: <narration> (ref <ref>)`. `StatementImport.lineKey` and
   `TransactionRepository.statementPayeeFromRaw` both split on `" statement, "`, so changing the format breaks
   re-import matching.
-- Each recorded payment answers for at most one line (`used` in `StatementImport.plan`). There are three
-  passes, each over all lines before the next starts: an earlier statement row with the same text, direction and
-  amount; the same UPI reference and direction; then the same amount and direction within one day on a compatible
-  account with no conflicting reference, nearest date first.
+- Each recorded payment answers for at most one line (`used` in `StatementImport.plan`). The
+  passes each cover all lines before the next starts: an earlier statement row of the same account with the same text,
+  direction and amount; the same UPI reference and direction; the same amount and direction within one day on a
+  compatible account with no conflicting reference, nearest date first (the same date when both come from statements);
+  then a card purchase line and a card SMS, whose numbers differ because one is the card's and the other the account's.
 - `StatementImport.rereadings` pairs a stored row with the new reading of the same line; used for rows with splits.
 - `Plan.stale` holds only `TxnSource.STATEMENT` rows of the same account inside the statement's dates, and is
   empty when the statement has no `last4`.

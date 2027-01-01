@@ -92,14 +92,18 @@ object Upcoming {
      * Repeating payments the bank hasn't announced: one whose amount is close to a notice's and whose
      * next date is within [ANNOUNCED_DAYS] of the notice's due date is that notice, so it's shown once.
      */
-    fun unannounced(recurring: List<RecurringPayment>, coming: List<UpcomingPayment>, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<RecurringPayment> =
-        recurring.filterNot { r ->
-            coming.any { c ->
-                val due = java.time.Instant.ofEpochMilli(c.notice.dueAt).atZone(zone).toLocalDate()
-                abs(java.time.temporal.ChronoUnit.DAYS.between(due, r.nextDue)) <= ANNOUNCED_DAYS &&
-                    abs(c.notice.amountPaise - r.typicalPaise) <= r.typicalPaise / 10
-            }
+    fun unannounced(recurring: List<RecurringPayment>, coming: List<UpcomingPayment>, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<RecurringPayment> {
+        val left = recurring.toMutableList()
+        // Each notice stands for one repeating payment: the one naming its payee, or else the nearest in time.
+        for (c in coming) {
+            val due = java.time.Instant.ofEpochMilli(c.notice.dueAt).atZone(zone).toLocalDate()
+            fun daysOff(r: RecurringPayment) = abs(java.time.temporal.ChronoUnit.DAYS.between(due, r.nextDue))
+            left.filter { daysOff(it) <= ANNOUNCED_DAYS && abs(c.notice.amountPaise - it.typicalPaise) <= it.typicalPaise / 10 }
+                .minWithOrNull(compareBy({ c.notice.payee == null || !samePayee(c.notice.payee, it.merchant) }, ::daysOff))
+                ?.let { left -= it }
         }
+        return left
+    }
 
     private const val ANNOUNCED_DAYS = 5
 

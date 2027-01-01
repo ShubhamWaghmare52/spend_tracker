@@ -596,7 +596,7 @@ class TransactionRepositoryTest {
     @Test fun aCategoryPickedForANamedCreditSurvivesAReScan() = runBlocking {
         val gift = repo.ingest(parsed(50_000, TxnType.CREDIT, "Rahul Sharma", ts = 9_000_000L))!!
         repo.setCategory(gift, Categorizer.SELF)
-        repo.clearSmsImports(0L)
+        repo.clearSmsImports(0L, repo.allOnce().map { TransactionRepository.messageKey(it.rawText) }.toSet())
         assertEquals(Categorizer.SELF, repo.allOnce().single().category)
     }
 

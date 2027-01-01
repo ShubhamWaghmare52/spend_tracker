@@ -464,4 +464,32 @@ class StandingDebitDedupeTest {
         assertEquals("Fuel", Categorizer.categorize(TxnType.DEBIT, "INDIAN OIL PETROL PUMP", ""))
         assertEquals(true, "Business" in Categorizer.all)
     }
+
+    @Test fun twoLendersEqualEmisOnOneDayAreTwoDebits() {
+        fun ach(lender: String) = "UPDATE: INR 5,000.00 debited from HDFC Bank XXXX7316 on 05-OCT-26. Info: ACH D- $lender-T0000000000088."
+        val first = SmsParser.parse("JD-HDFCBK-S", ach("FUNDONE"), 1_000L)!!
+        val stored = com.shubham.spendtracker.data.Transaction(1, first.amountPaise, first.type, first.merchant, first.accountLast4, first.source, first.sourceApp, first.timestamp, null, "Other", first.rawText)
+        val hour = 3_600_000L
+        assertEquals(null, Deduper.findDuplicate(SmsParser.parse("JD-HDFCBK-S", ach("FUNDTWO"), hour)!!, listOf(stored)))
+        assertEquals(stored, Deduper.findDuplicate(SmsParser.parse("JD-HDFCBK-S", ach("FUNDONE"), hour)!!, listOf(stored)))
+        // The bank's other wording for one debit may spell the lender differently.
+        val alert = "PAYMENT ALERT! INR 5000.00 deducted from HDFC Bank A/C No XX7316 towards FUNDONE FINANCE LTD UMRN: HDFC0000000000000099"
+        assertEquals(stored, Deduper.findDuplicate(SmsParser.parse("JD-HDFCBK-S", alert, hour)!!, listOf(stored)))
+    }
+
+    @Test fun namesWithBalOrLimitInThemKeepTheirAmount() {
+        for (name in listOf("MOHAMMED IQBAL", "ACME LIMITED")) {
+            val p = NotificationParser.parseText("Google Pay", "$name paid you ₹500.00", 0L)
+            assertEquals(name to 50_000L, p?.merchant to p?.amountPaise)
+        }
+        for (balance in listOf("Avl limit", "AvlBal:", "Avlbl Amt:", "ClrBal", "A/c Bal", "Bal", "Available balance is")) {
+            assertEquals(balance, null, NotificationParser.parseText("Google Pay", "Money received. $balance ₹500.00", 0L))
+        }
+    }
+
+    @Test fun anEmiAlreadyDebitedIsAPayment() {
+        assertEquals(412_000L, SmsParser.parse("AX-HDFCBK-S", "EMI of Rs.4,120 due on 05-11-26 has been debited from A/c XX1234", 0L)?.amountPaise)
+        assertEquals(null, SmsParser.parse("AX-HDFCBK-S", "Your EMI of Rs.4,120 is due on 05-11-26. Keep A/c XX1234 funded", 0L))
+        assertEquals(null, SmsParser.parse("AX-HDFCBK-S", "EMI of Rs.4,120 due on 05-11-26 will be debited from A/c XX1234", 0L))
+    }
 }

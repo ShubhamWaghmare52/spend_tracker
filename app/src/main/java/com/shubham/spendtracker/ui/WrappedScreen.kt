@@ -127,7 +127,7 @@ fun WrappedScreen(txns: List<Transaction>, modifier: Modifier = Modifier) {
         }
         val isCurrent = month == thisMonth
         // Compare like with like: this month so far against the same days of last month.
-        val before = remember(txns, monthCode) { Wrapped.spentBefore(txns, month, if (isCurrent) LocalDate.now().dayOfMonth else null) }
+        val before = remember(txns, monthCode) { Wrapped.spentBefore(txns, month, if (isCurrent) System.currentTimeMillis() else null) }
         val monthName = month.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
         val prevName = month.minusMonths(1).month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
         val facts = remember(stats) { factsFor(stats) }

@@ -69,4 +69,13 @@ class UpcomingTest {
         assertEquals(1, Upcoming.unannounced(listOf(repeat(49900, dueDate)), coming, zone).size)
         assertEquals(1, Upcoming.unannounced(listOf(repeat(199900, dueDate.plusDays(20))), coming, zone).size)
     }
+
+    @Test fun oneNoticeCoversOneRepeatingPayment() {
+        val zone = java.time.ZoneOffset.UTC
+        val dueDay = java.time.Instant.ofEpochMilli(due).atZone(zone).toLocalDate()
+        fun repeat(name: String, days: Long) = RecurringPayment(name, "Bills", 19_900, 30, dueDay.minusMonths(1), dueDay.plusDays(days), 3)
+        val coming = Upcoming.pending(listOf(notice(19_900)), emptyList(), emptyList(), due - day / 2)
+        val left = Upcoming.unannounced(listOf(repeat("CloudBox", 0), repeat("StreamFlix", 2)), coming, zone)
+        assertEquals(listOf("CloudBox"), left.map { it.merchant })
+    }
 }

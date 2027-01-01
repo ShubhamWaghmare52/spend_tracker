@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -37,6 +38,13 @@ import androidx.compose.ui.unit.sp
  * [LockScreen], so screens leave them out while this is true; they come back after unlocking.
  */
 val LocalAppLocked = compositionLocalOf { false }
+
+/** Leaves [content] out while the app is locked, and brings it back afterwards with what the user had typed. */
+@Composable
+fun WhenUnlocked(content: @Composable () -> Unit) {
+    val states = rememberSaveableStateHolder()
+    if (!LocalAppLocked.current) states.SaveableStateProvider("unlocked", content)
+}
 
 /** Covers the app until the user unlocks. Same brand look as the splash. */
 @Composable

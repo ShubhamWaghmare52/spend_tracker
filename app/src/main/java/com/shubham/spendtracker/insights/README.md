@@ -9,21 +9,21 @@ and monthly recaps. Everything is a pure function over lists from [data](../data
 ## Interface
 
 - `Balances` (`Balances.kt`)
-  - `parse(rawText)`: the balance an SMS reports, in paise; null for credit cards.
+  - `parse(rawText)`: the balance an SMS reports, in paise; null for credit cards. Payments on a credit card don't move an account's balance either.
   - `latest(txns)`: one `AccountBalance` per account that has reported a balance.
   - `gaps(txns, since)`: `BalanceGap`s, where two reported balances don't agree with the payments between them.
 - `RecurringDetector.detect` (`Recurring.kt`): weekly, monthly and yearly `RecurringPayment`s, soonest first.
   `Cadence` holds each rhythm's day range, minimum count and how late it may run before it is dropped.
 - `Upcoming` (`Upcoming.kt`)
   - `pending(notices, txns, balances, now)`: announced debits not yet seen, each with any `shortfallPaise`.
-  - `unannounced(recurring, coming)`: repeats that no bank notice already covers.
+  - `unannounced(recurring, coming)`: repeats that no bank notice already covers; one notice covers one repeat.
 - `Savings.lastMonths` (`Savings.kt`): a `MonthFlow` of income and spending per month, oldest first.
 - `UnusualPayments.check` (`UnusualPayments.kt`): an `Unusual` reason (`BigForMerchant`, `LargeToNewPayee`,
   `LateNight`), or null.
 - `MonthlySummary.summarize` (`MonthlySummary.kt`): the `MonthSummary` behind the month-end notification.
 - `MonthlySummaryWorker` (`MonthlySummaryWorker.kt`): sends that notification. `schedule` is called by `SpendApp`.
 - `Wrapped` (`Wrapped.kt`): `compute` gives the `WrapStats` for the month in review, or null with no spending;
-  `monthFor` picks the month and `spentBefore` gives the figure to compare with.
+  `monthFor` picks the month and `spentBefore` gives the figure to compare with (up to the same hour for the current month).
 
 ## Invariants
 
@@ -41,7 +41,7 @@ and monthly recaps. Everything is a pure function over lists from [data](../data
 - `RecurringPayment.dismissKey` is stored in preferences by `DismissedRecurring`. Changing its format brings
   hidden items back.
 - A repeat needs at least four weekly payments, or two monthly or yearly ones. Every interval must be in the
-  cadence's range and the largest amount at most 1.25 times the smallest.
+  cadence's range and the largest amount at most 1.25 times the smallest. Shops are grouped by first word, people by two.
 - `Upcoming.pending` takes each account's debits in due order, so a later one can fall short because of an
   earlier one.
 - "Other" is named as the top category only when there is no other spending (`MonthlySummary`, `Wrapped`).

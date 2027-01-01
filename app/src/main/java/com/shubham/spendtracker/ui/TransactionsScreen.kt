@@ -86,6 +86,8 @@ fun TransactionsScreen(
     actions: TxnActions,
     modifier: Modifier = Modifier,
     counted: List<Transaction> = txns,
+    /** From the caller, so the headings change when the day does. */
+    today: LocalDate = LocalDate.now(),
 ) {
     val countedById = remember(counted) { counted.associateBy { it.id } }
     var query by rememberSaveable { mutableStateOf("") }
@@ -180,6 +182,7 @@ fun TransactionsScreen(
             DateBar(
                 filter = dateFilter,
                 firstMonth = firstMonth,
+                thisMonth = YearMonth.from(today),
                 onChange = { dateCode = it.encode() },
                 onPickRange = { pickingRange = true },
             )
@@ -282,7 +285,7 @@ fun TransactionsScreen(
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (first) 8.dp else 0.dp, bottom = if (last) 8.dp else 0.dp),
                 ) {
                     Column(Modifier.padding(top = if (first) 4.dp else 0.dp, bottom = if (last) 4.dp else 0.dp)) {
-                        TxnRow(t, onClick = { detailId = t.id }, showDay = true, selected = twoPane && t.id == detailId)
+                        TxnRow(t, onClick = { detailId = t.id }, showDay = true, today = today, selected = twoPane && t.id == detailId)
                         if (!last) {
                             HorizontalDivider(
                                 Modifier.padding(start = 70.dp, end = 16.dp),
@@ -295,7 +298,7 @@ fun TransactionsScreen(
         }
 
         grouped.forEach { (date, list) ->
-            val day = relativeDay(list.first().timestamp)
+            val day = relativeDay(list.first().timestamp, today)
             item(key = "h$date") {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 8.dp),
@@ -344,8 +347,8 @@ fun TransactionsScreen(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.weight(1f).fillMaxSize().padding(end = 16.dp, bottom = 16.dp),
             ) {
-                if (open != null && !LocalAppLocked.current) {
-                    TxnDetailContent(open, splits, actions, onDismiss = { detailId = null }, Modifier.padding(top = 12.dp, bottom = 72.dp))
+                if (open != null) {
+                    WhenUnlocked { TxnDetailContent(open, splits, actions, onRemoved = { detailId = null }, Modifier.padding(top = 12.dp, bottom = 72.dp)) }
                 } else {
                     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                         Text(
@@ -360,40 +363,38 @@ fun TransactionsScreen(
     } else {
         list(Modifier)
         // On a phone the payment opens in a sheet; folding the screen with one open moves it here.
-        if (open != null && !LocalAppLocked.current) {
-            TxnDetailSheet(open, splits, actions, onDismiss = { detailId = null })
-        }
+        if (open != null) WhenUnlocked { TxnDetailSheet(open, splits, actions, onDismiss = { detailId = null }) }
     }
     }
 
     // Sheets and dialogs are separate windows above the lock screen: leave them out while locked.
-    if (LocalAppLocked.current) return
-
-    if (choosingFilter) {
-        FilterSheet(
-            categories = categories,
-            tags = tagFilters,
-            accounts = accounts,
-            current = filter,
-            currentAccount = accountFilter,
-            sortByAmount = sortByAmount,
-            onPick = { filter = it; choosingFilter = false },
-            onPickAccount = { accountFilter = it; choosingFilter = false },
-            onToggleSort = { sortByAmount = !sortByAmount; choosingFilter = false },
-            onDismiss = { choosingFilter = false },
-        )
-    }
-    if (pickingRange) {
-        RangePickerDialog(
-            initial = dateFilter as? DateFilter.Range,
-            showMonth = when (dateFilter) {
-                is DateFilter.Month -> dateFilter.month
-                is DateFilter.Range -> YearMonth.from(dateFilter.start)
-                DateFilter.AllTime -> null
-            },
-            onPick = { dateCode = it.encode(); pickingRange = false },
-            onDismiss = { pickingRange = false },
-        )
+    WhenUnlocked {
+        if (choosingFilter) {
+            FilterSheet(
+                categories = categories,
+                tags = tagFilters,
+                accounts = accounts,
+                current = filter,
+                currentAccount = accountFilter,
+                sortByAmount = sortByAmount,
+                onPick = { filter = it; choosingFilter = false },
+                onPickAccount = { accountFilter = it; choosingFilter = false },
+                onToggleSort = { sortByAmount = !sortByAmount; choosingFilter = false },
+                onDismiss = { choosingFilter = false },
+            )
+        }
+        if (pickingRange) {
+            RangePickerDialog(
+                initial = dateFilter as? DateFilter.Range,
+                showMonth = when (dateFilter) {
+                    is DateFilter.Month -> dateFilter.month
+                    is DateFilter.Range -> YearMonth.from(dateFilter.start)
+                    DateFilter.AllTime -> null
+                },
+                onPick = { dateCode = it.encode(); pickingRange = false },
+                onDismiss = { pickingRange = false },
+            )
+        }
     }
 }
 
@@ -405,8 +406,7 @@ internal val TwoPaneMinWidth = 640.dp
  * The arrows step one month at a time, from the first tracked payment up to this month.
  */
 @Composable
-private fun DateBar(filter: DateFilter, firstMonth: YearMonth?, onChange: (DateFilter) -> Unit, onPickRange: () -> Unit) {
-    val thisMonth = YearMonth.now()
+private fun DateBar(filter: DateFilter, firstMonth: YearMonth?, thisMonth: YearMonth, onChange: (DateFilter) -> Unit, onPickRange: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     var labelWidth by remember { mutableStateOf(0) }
     val density = LocalDensity.current

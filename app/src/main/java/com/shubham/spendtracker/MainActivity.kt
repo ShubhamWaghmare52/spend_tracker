@@ -1,5 +1,10 @@
 package com.shubham.spendtracker
 
+import com.shubham.spendtracker.ui.WhenUnlocked
+import com.shubham.spendtracker.data.Notifier
+import androidx.compose.animation.EnterTransition
+import androidx.activity.viewModels
+import androidx.lifecycle.ViewModel
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -118,6 +123,7 @@ import com.shubham.spendtracker.insights.Balances
 import com.shubham.spendtracker.ui.AddPaymentDialog
 import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.ingest.InboxBackfill
+import com.shubham.spendtracker.ingest.IngestLog
 import com.shubham.spendtracker.ingest.PaymentNotificationListener
 import com.shubham.spendtracker.ui.HomeScreen
 import com.shubham.spendtracker.ui.SpendTheme
@@ -146,11 +152,15 @@ class MainActivity : FragmentActivity() {
     private var locked by mutableStateOf(false)
     private val lockTimer = LockTimer.shared
 
-    private data class PendingPdfPassword(val bytes: ByteArray, val name: String?, val wrongPassword: Boolean)
-    private var pendingPdf by mutableStateOf<PendingPdfPassword?>(null)
-    private var unlockingPdf by mutableStateOf(false)
-    private var importingStatementName by mutableStateOf<String?>(null)
-    private var importingTakeoutName by mutableStateOf<String?>(null)
+    /** A file import under way. In a ViewModel, as turning the screen makes a new activity. */
+    class ImportState : ViewModel() {
+        data class PendingPdfPassword(val bytes: ByteArray, val name: String?, val wrongPassword: Boolean)
+        var pendingPdf by mutableStateOf<PendingPdfPassword?>(null)
+        var unlockingPdf by mutableStateOf(false)
+        var statementName by mutableStateOf<String?>(null)
+        var takeoutName by mutableStateOf<String?>(null)
+    }
+    private val imports: ImportState by viewModels()
 
     // The app's theme decides the status/navigation bar icon colour. The splash screen and the
     // fingerprint dialog can reset it when they close, so it's re-applied after each of those.
@@ -232,6 +242,7 @@ class MainActivity : FragmentActivity() {
         recategoriseOtherOnce(this)
         resolveTruncatedPayeesOnce(this)
         removeStatementCopiesOnce(this)
+        rereadStoredSmsOnce(this)
 
         setContent {
             val themeMode = AppSettings.values(this).collectAsStateWithLifecycle().value?.theme ?: AppSettings.ThemeMode.SYSTEM
@@ -272,7 +283,8 @@ class MainActivity : FragmentActivity() {
 
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                     smsGranted = hasSms(context)
-                    if (smsGranted) smsBlocked = false
+                    // Also when it was allowed in the phone's Settings; does nothing once imported.
+                    if (smsGranted) { smsBlocked = false; backfillOnce(context) }
                     notifEnabled = PaymentNotificationListener.isEnabled(context)
                     alertsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
                 }
@@ -380,7 +392,12 @@ class MainActivity : FragmentActivity() {
                         split = { t, people, includeSelf -> app.appScope.launch { app.repository.split(t, people, includeSelf) } },
                         removeSplits = { t -> app.appScope.launch { app.repository.removeSplits(t) } },
                         setSettled = { sp, on -> app.appScope.launch { app.repository.setSettled(sp, on) } },
-                        addPayment = { p -> app.appScope.launch { app.repository.addManual(p) } },
+                        addPayment = { p ->
+                            app.appScope.launch {
+                                app.repository.addManual(p)
+                                Notifier.afterNewPayment(app, emptyList()) // it counts towards the limit and budgets
+                            }
+                        },
                         renamePayee = { t, name -> app.appScope.launch { app.repository.renamePayee(t, name) } },
                         reportWrongReading = { t -> CrashReporter.sendWrongReading(context, t) },
                         categoryOrder = { categoryOrder.value },
@@ -637,7 +654,7 @@ class MainActivity : FragmentActivity() {
                                 onPutOffBackup = { com.shubham.spendtracker.data.BackupReminder.putOff(context) },
                                 modifier = m,
                             )
-                            else -> TransactionsScreen(txns, splits, actions, m, counted)
+                            else -> TransactionsScreen(txns, splits, actions, m, counted, today = overview.today)
                         } }
                         if (shownPage == Page.MAIN) tabStates.SaveableStateProvider(shownTab) { content() } else content()
                     }
@@ -661,8 +678,8 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 val importProgress = when {
-                    importingStatementName != null && pendingPdf == null -> "Reading statement" to importingStatementName.orEmpty()
-                    importingTakeoutName != null -> "Reading Google Pay history" to importingTakeoutName.orEmpty()
+                    imports.statementName != null && imports.pendingPdf == null -> "Reading statement" to imports.statementName.orEmpty()
+                    imports.takeoutName != null -> "Reading Google Pay history" to imports.takeoutName.orEmpty()
                     else -> null
                 }
                 if (importProgress != null && !locked) {
@@ -686,7 +703,7 @@ class MainActivity : FragmentActivity() {
                         confirmButton = {},
                     )
                 }
-                if (addingPayment && !locked) {
+                if (addingPayment) WhenUnlocked {
                     AddPaymentDialog(
                         initial = ManualPayment(TxnType.DEBIT, 0, null, System.currentTimeMillis()),
                         accounts = remember(txns) { Balances.latest(txns) },
@@ -694,20 +711,20 @@ class MainActivity : FragmentActivity() {
                         onSave = { actions.addPayment(it); addingPayment = false },
                     )
                 }
-                pendingPdf?.let { pending ->
+                imports.pendingPdf?.let { pending ->
                     if (!locked) {
                         var password by remember(pending) { mutableStateOf("") }
                         fun submit() {
-                            if (unlockingPdf || password.isEmpty()) return
-                            unlockingPdf = true
+                            if (imports.unlockingPdf || password.isEmpty()) return
+                            imports.unlockingPdf = true
                             val entered = password
                             app.appScope.launch {
                                 importStatementBytes(pending.bytes, pending.name, entered)
-                                withContext(Dispatchers.Main) { unlockingPdf = false }
+                                withContext(Dispatchers.Main) { imports.unlockingPdf = false }
                             }
                         }
                         AlertDialog(
-                            onDismissRequest = { if (!unlockingPdf) pendingPdf = null },
+                            onDismissRequest = { if (!imports.unlockingPdf) imports.pendingPdf = null },
                             title = { Text("Unlock PDF statement") },
                             text = {
                                 Column {
@@ -721,7 +738,7 @@ class MainActivity : FragmentActivity() {
                                         onValueChange = { password = it },
                                         label = { Text("PDF password") },
                                         singleLine = true,
-                                        enabled = !unlockingPdf,
+                                        enabled = !imports.unlockingPdf,
                                         isError = pending.wrongPassword,
                                         visualTransformation = PasswordVisualTransformation(),
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
@@ -735,19 +752,19 @@ class MainActivity : FragmentActivity() {
                                 }
                             },
                             confirmButton = {
-                                TextButton(onClick = ::submit, enabled = password.isNotEmpty() && !unlockingPdf) {
-                                    Text(if (unlockingPdf) "Opening…" else "Unlock")
+                                TextButton(onClick = ::submit, enabled = password.isNotEmpty() && !imports.unlockingPdf) {
+                                    Text(if (imports.unlockingPdf) "Opening…" else "Unlock")
                                 }
                             },
                             dismissButton = {
-                                TextButton(onClick = { pendingPdf = null }, enabled = !unlockingPdf) { Text("Cancel") }
+                                TextButton(onClick = { imports.pendingPdf = null }, enabled = !imports.unlockingPdf) { Text("Cancel") }
                             },
                         )
                     }
                 }
                 AnimatedVisibility(
                     visible = locked,
-                    enter = fadeIn(tween(150)),
+                    enter = EnterTransition.None, // amounts must not show through a fade
                     exit = fadeOut(tween(380, easing = EaseOutEmphasized)) +
                         scaleOut(targetScale = 1.06f, animationSpec = tween(380, easing = EaseOutEmphasized)),
                 ) { LockScreen(onUnlock = ::unlock) }
@@ -799,16 +816,16 @@ class MainActivity : FragmentActivity() {
 
     /** Reads a bank statement the user picked and adds the payments that aren't recorded yet. */
     private suspend fun importStatement(uri: Uri) {
-        withContext(Dispatchers.Main) { importingStatementName = "statement" }
+        withContext(Dispatchers.Main) { imports.statementName = "statement" }
         val (bytes, name) = try {
             val data = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("no stream")
             val displayName = runCatching {
                 contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
             }.getOrNull()
-            if (displayName != null) withContext(Dispatchers.Main) { importingStatementName = displayName }
+            if (displayName != null) withContext(Dispatchers.Main) { imports.statementName = displayName }
             data to displayName
         } catch (_: Exception) {
-            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { importingStatementName = null }
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { imports.statementName = null }
             toast("Couldn't read the statement")
             return
         }
@@ -824,7 +841,7 @@ class MainActivity : FragmentActivity() {
                 savedTo != null
             }
             com.shubham.spendtracker.statement.StatementReminder.imported(this)
-            withContext(Dispatchers.Main) { pendingPdf = null }
+            withContext(Dispatchers.Main) { imports.pendingPdf = null }
             val added = plan.add.size
             val enriched = plan.enrich.size
             val copies = plan.removedCopies
@@ -841,16 +858,16 @@ class MainActivity : FragmentActivity() {
                 else -> "Added $added ${if (added == 1) "payment" else "payments"} from your ${plan.bank ?: "bank"} statement · ${plan.alreadyHere} were already here"
             } + cleaned
         } catch (e: com.shubham.spendtracker.statement.PdfPasswordRequired) {
-            withContext(Dispatchers.Main) { pendingPdf = PendingPdfPassword(bytes, name, e.wrongPassword) }
+            withContext(Dispatchers.Main) { imports.pendingPdf = ImportState.PendingPdfPassword(bytes, name, e.wrongPassword) }
             return
         } catch (e: IllegalArgumentException) {
-            withContext(Dispatchers.Main) { pendingPdf = null }
+            withContext(Dispatchers.Main) { imports.pendingPdf = null }
             e.message ?: "That file isn't a statement this app can read"
         } catch (e: Exception) {
-            withContext(Dispatchers.Main) { pendingPdf = null }
+            withContext(Dispatchers.Main) { imports.pendingPdf = null }
             "Couldn't read the statement"
         } finally {
-            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { importingStatementName = null }
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { imports.statementName = null }
         }
         toast(message)
     }
@@ -860,12 +877,12 @@ class MainActivity : FragmentActivity() {
      * Adds no payments.
      */
     private suspend fun importGooglePayHistory(uri: Uri) {
-        withContext(Dispatchers.Main) { importingTakeoutName = "Google Pay export" }
+        withContext(Dispatchers.Main) { imports.takeoutName = "Google Pay export" }
         val message = try {
             val name = runCatching {
                 contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
             }.getOrNull()
-            if (name != null) withContext(Dispatchers.Main) { importingTakeoutName = name }
+            if (name != null) withContext(Dispatchers.Main) { imports.takeoutName = name }
             val entries = contentResolver.openInputStream(uri)?.use { stream ->
                 com.shubham.spendtracker.takeout.GooglePayTakeout.read(stream, name)
             } ?: error("no stream")
@@ -882,13 +899,13 @@ class MainActivity : FragmentActivity() {
         } catch (_: Exception) {
             "Couldn't read the Google Pay history"
         } finally {
-            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { importingTakeoutName = null }
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { imports.takeoutName = null }
         }
         toast(message)
     }
 
     private suspend fun toast(text: String) = withContext(Dispatchers.Main) {
-        Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+        Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
     }
 
     companion object {
@@ -906,8 +923,10 @@ class MainActivity : FragmentActivity() {
         private const val KEY_WALLET_TOPUPS = "wallet_topups_marked"
         private const val WALLET_TOPUPS = 1
         private const val KEY_PAYEES_RESOLVED = "statement_payees_resolved"
+        private const val KEY_SMS_REREAD = "stored_sms_reread"
+        private const val SMS_REREAD = 1
         private const val KEY_COPIES_REMOVED = "statement_copies_removed"
-        private const val COPIES_REMOVE = 1
+        private const val COPIES_REMOVE = 2
         private const val PAYEES_RESOLVE = 1
         private const val SPLASH_MIN_MS = 750L
         private const val SPLASH_EXIT_MS = 320L
@@ -1023,7 +1042,7 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        /** Once per install: removes statement rows that earlier imports added beside the SMS for the same payment. */
+        /** Once per [COPIES_REMOVE]: removes statement rows that earlier imports added beside the SMS for the same payment. */
         fun removeStatementCopiesOnce(context: Context) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             if (prefs.getInt(KEY_COPIES_REMOVED, 0) >= COPIES_REMOVE) return
@@ -1050,6 +1069,21 @@ class MainActivity : FragmentActivity() {
                         ).show()
                     }
                 }
+            }
+        }
+
+        /** Once per [SMS_REREAD]: payments stored from SMS by older versions get this version's parser fixes. */
+        fun rereadStoredSmsOnce(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getInt(KEY_SMS_REREAD, 0) >= SMS_REREAD) return
+            val app = context.spendApp
+            app.appScope.launch {
+                val done = app.repository.rereadStoredSms { rows ->
+                    com.shubham.spendtracker.data.RemovedRowsBackup.save(context, rows, "removed-mandate-notices") != null
+                }
+                if (done.copyFailed) return@launch // nothing was changed; the next launch tries again
+                prefs.edit().putInt(KEY_SMS_REREAD, SMS_REREAD).apply()
+                if (done.removed + done.changed > 0) com.shubham.spendtracker.widget.SpendWidget.refresh(context)
             }
         }
 
@@ -1087,9 +1121,11 @@ class MainActivity : FragmentActivity() {
             app.appScope.launch {
                 val found = try {
                     if (done > 0) {
+                        // Read first: if the inbox can't be read, nothing is cleared.
+                        val inInbox = InboxBackfill.messages(context)
                         // Before the re-scan, so payments it records again get the names too (16).
                         app.repository.learnPayeeNamesFromHistory(inferRenames = done < RENAMES_REMEMBERED)
-                        app.repository.clearSmsImports(InboxBackfill.windowStart())
+                        app.repository.clearSmsImports(InboxBackfill.windowStart(), inInbox)
                         app.repository.reparseNotifications()
                     }
                     InboxBackfill.run(context).also {
@@ -1097,6 +1133,10 @@ class MainActivity : FragmentActivity() {
                         // the next launch runs it again instead of leaving cleared rows missing.
                         prefs.edit().putInt(KEY_PARSER_VERSION, PARSER_VERSION).apply()
                     }
+                } catch (e: Exception) {
+                    // Not marked done, so the next launch tries again.
+                    IngestLog.error(context, "InboxBackfill", e)
+                    return@launch
                 } finally {
                     backfillRunning.set(false)
                 }

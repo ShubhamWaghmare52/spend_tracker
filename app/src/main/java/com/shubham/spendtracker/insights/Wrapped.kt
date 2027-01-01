@@ -42,8 +42,11 @@ object Wrapped {
         val byCategory = spend.groupBy { it.category }.mapValues { (_, v) -> v.sumOf { it.amountPaise } }.entries.sortedByDescending { it.value }
         val topCat = byCategory.firstOrNull { it.key != Categorizer.OTHER } ?: byCategory.first()
         val named = spend.filter { it.merchant != null }
-        val topMerchant = named.groupBy { it.merchant!! }.mapValues { (_, v) -> v.sumOf { it.amountPaise } }.maxByOrNull { it.value }
-        val visited = named.groupBy { it.merchant!! }.maxByOrNull { it.value.size }
+        // "SWIGGY" from an SMS and "Swiggy" from an app are one shop, shown by its latest spelling.
+        val shops = named.groupBy { Categorizer.merchantKey(it.merchant) ?: it.merchant!! }.values
+            .associateBy { v -> v.maxBy { it.timestamp }.merchant!! }
+        val topMerchant = shops.mapValues { (_, v) -> v.sumOf { it.amountPaise } }.maxByOrNull { it.value }
+        val visited = shops.maxByOrNull { it.value.size }
         val weekday = spend.groupBy { dateOf(it).dayOfWeek }.mapValues { (_, v) -> v.sumOf { it.amountPaise } }.maxBy { it.value }
         val income = inMonth.filter { it.type == TxnType.CREDIT }.sumOf { it.amountPaise }
 
@@ -65,15 +68,14 @@ object Wrapped {
     }
 
     /**
-     * Spending in the month before [month], up to and including day [throughDay] when given (so a month
-     * in progress is compared with the same stretch of the one before).
+     * Spending in the month before [month]: all of it, or with [now], as much of it as has passed of [month],
+     * to the hour (the same stretch the Overview compares with).
      */
-    fun spentBefore(txns: List<Transaction>, month: YearMonth, throughDay: Int?, zone: ZoneId = ZoneId.systemDefault()): Long {
-        val prev = month.minusMonths(1)
-        return txns.filter { t ->
-            val d = Instant.ofEpochMilli(t.timestamp).atZone(zone).toLocalDate()
-            t.type == TxnType.DEBIT && t.category != Categorizer.SELF && YearMonth.from(d) == prev &&
-                (throughDay == null || d.dayOfMonth <= throughDay)
-        }.sumOf { it.amountPaise }
+    fun spentBefore(txns: List<Transaction>, month: YearMonth, now: Long?, zone: ZoneId = ZoneId.systemDefault()): Long {
+        fun start(m: YearMonth) = m.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val from = start(month.minusMonths(1))
+        val end = start(month)
+        val to = if (now == null) end else minOf(from + (now - end), end)
+        return txns.filter { it.timestamp in from until to && it.type == TxnType.DEBIT && it.category != Categorizer.SELF }.sumOf { it.amountPaise }
     }
 }

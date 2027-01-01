@@ -73,6 +73,12 @@ object Balances {
     // A credit card's "available" figure is a spending limit, not money in the bank.
     private val creditCard = Regex("""\bcredit\s*card\b""", RegexOption.IGNORE_CASE)
 
+    private val accountWord = Regex("""\b(?:a/?c|acct|account)\b""", RegexOption.IGNORE_CASE)
+
+    /** A purchase or refund on a credit card, which moves no bank balance. Paying the card's bill from an account does. */
+    private fun onCreditCard(t: Transaction) = creditCard.containsMatchIn(t.rawText) &&
+        !accountWord.containsMatchIn(t.rawText) && !Categorizer.isCardBillPayment(t.type, t.rawText)
+
     // "From HDFC Bank Card x1234": a debit card, which draws on one of the bank's accounts.
     private val viaCard = Regex("""\bcard\b[^.]{0,20}?[xX*]+\d{3,4}""", RegexOption.IGNORE_CASE)
 
@@ -232,7 +238,7 @@ object Balances {
         txns: List<Transaction>,
         bankFor: (Transaction) -> String? = banksFor(txns),
     ): Map<Pair<String, String?>, List<Transaction>> {
-        val withBank = txns.mapNotNull { t -> bankFor(t)?.let { t to it } }
+        val withBank = txns.filterNot(::onCreditCard).mapNotNull { t -> bankFor(t)?.let { t to it } }
 
         // Accounts each bank's SMS name directly ("A/C XXXXXX5678"), as opposed to a card or no number at all.
         val named = withBank
@@ -244,7 +250,9 @@ object Balances {
         // one account on record, that's the one.
         fun accountOf(t: Transaction, bank: String): String? {
             val direct = t.accountLast4.takeIf { it != null && !viaCard.containsMatchIn(t.rawText) }
-            return direct ?: named[bank]?.singleOrNull() ?: t.accountLast4
+            // "XX908" in an SMS is the statement's "4908".
+            val full = direct?.let { d -> named[bank]?.singleOrNull { it != d && it.endsWith(d) } ?: d }
+            return full ?: named[bank]?.let { all -> all.filter { a -> all.none { it != a && it.endsWith(a) } } }?.singleOrNull() ?: t.accountLast4
         }
 
         return withBank

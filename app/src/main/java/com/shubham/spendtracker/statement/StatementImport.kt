@@ -1,10 +1,13 @@
 package com.shubham.spendtracker.statement
 
 import com.shubham.spendtracker.data.Transaction
+import com.shubham.spendtracker.parser.Deduper
 import com.shubham.spendtracker.parser.ParsedTxn
 import com.shubham.spendtracker.parser.TxnSource
+import com.shubham.spendtracker.parser.TxnType
 import com.shubham.spendtracker.parser.bankName
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
@@ -41,7 +44,7 @@ object StatementImport {
         fun bankOf(t: Transaction) = bankName(t.sourceApp)
         val onAccount = existing.filter { t ->
             val bank = bankOf(t)
-            (bank == null || statement.bank == null || bank == statement.bank) && (t.accountLast4 == null || statement.last4 == null || t.accountLast4 == statement.last4)
+            (bank == null || statement.bank == null || bank == statement.bank) && !Deduper.accountsDiffer(t.accountLast4, statement.last4)
         }
         val used = HashSet<Long>()
         val keys = statement.lines.map { lineKey(it) }
@@ -65,16 +68,28 @@ object StatementImport {
         claim { i, line ->
             existing.firstOrNull {
                 it.id !in used && it.source == TxnSource.STATEMENT && lineKey(it.rawText) == keys[i] &&
-                    it.type == line.type && it.amountPaise == line.amountPaise
+                    it.type == line.type && it.amountPaise == line.amountPaise &&
+                    // Two accounts can each have the same line ("SMS CHARGES").
+                    !Deduper.accountsDiffer(it.accountLast4, statement.last4)
             }
         }
-        claim { i, line -> firstReadings[i].upiRef?.let { r -> existing.firstOrNull { it.id !in used && it.upiRef == r && it.type == line.type } } }
+        // A row an older reader stored from this account with another amount isn't claimed: it's cleared out as stale below.
+        fun misread(t: Transaction, line: StatementLine) = t.source == TxnSource.STATEMENT && t.amountPaise != line.amountPaise &&
+            statement.last4 != null && t.accountLast4 == statement.last4
+        claim { i, line ->
+            firstReadings[i].upiRef?.let { r -> existing.firstOrNull { it.id !in used && it.upiRef == r && it.type == line.type && !misread(it, line) } }
+        }
+        claim { i, line ->
+            existing.filter { it.id !in used && isCardPurchase(it, line.narration, statement.bank, line.date, line.amountPaise, line.type, zone) }
+                .minByOrNull { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) }
+        }
         claim { i, line ->
             val ref = firstReadings[i].upiRef
             onAccount
                 .filter { it.id !in used && it.amountPaise == line.amountPaise && it.type == line.type }
                 .filter { ref == null || it.upiRef == null || it.upiRef == ref }
-                .filter { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) <= 1 }
+                // An SMS can be a day off the statement; another statement's row has the bank's own date.
+                .filter { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) <= if (it.source == TxnSource.STATEMENT) 0 else 1 }
                 .minByOrNull { abs(ChronoUnit.DAYS.between(line.date, dateOf(it))) }
         }
 
@@ -137,6 +152,37 @@ object StatementImport {
             }
         }
         return Plan(add, statement.lines.size - add.size, bank, enrich, stale = stale)
+    }
+
+    private val cardLine = Regex("""^(?:POS\s|PRCR/)""", RegexOption.IGNORE_CASE)
+    private val cardInLine = Regex("""\b\d{4,6}[X*]{4,}(\d{4})\b""", RegexOption.IGNORE_CASE)
+    private val cardInSms = Regex("""\bcard\b[^.]{0,20}?[xX*]+\d{3,4}""", RegexOption.IGNORE_CASE)
+    private val word = Regex("""[a-z]{4,}""")
+
+    /**
+     * Whether [sms] is the debit card purchase a statement line records. The SMS gives the card's number and the
+     * statement the account's, so those can't be compared: the line must name the same card, or else the same shop.
+     */
+    private fun isCardPurchase(sms: Transaction, narration: String, bank: String?, date: LocalDate, paise: Long, type: TxnType, zone: ZoneId): Boolean {
+        if (sms.source != TxnSource.SMS || sms.type != TxnType.DEBIT || type != TxnType.DEBIT || sms.amountPaise != paise) return false
+        if (bank == null || bankName(sms.sourceApp) != bank || !cardLine.containsMatchIn(narration) || !cardInSms.containsMatchIn(sms.rawText)) return false
+        if (abs(ChronoUnit.DAYS.between(date, Instant.ofEpochMilli(sms.timestamp).atZone(zone).toLocalDate())) > 1) return false
+        val card = cardInLine.find(narration)?.groupValues?.get(1)
+        if (card != null && sms.accountLast4 != null) return card == sms.accountLast4
+        val shop = word.findAll(sms.merchant.orEmpty().lowercase()).map { it.value }.toSet()
+        return word.findAll(narration.lowercase()).any { it.value in shop }
+    }
+
+    /** Pairs of a stored statement row and the card SMS for the same purchase, each used once. */
+    fun cardCopies(rows: List<Transaction>, zone: ZoneId = ZoneId.systemDefault()): List<Pair<Transaction, Transaction>> {
+        val used = HashSet<Long>()
+        val sms = rows.filter { it.source == TxnSource.SMS && cardInSms.containsMatchIn(it.rawText) }
+        return rows.filter { it.source == TxnSource.STATEMENT }.mapNotNull { s ->
+            val narration = lineKey(s.rawText).substringAfter(": ", "")
+            val date = Instant.ofEpochMilli(s.timestamp).atZone(zone).toLocalDate()
+            sms.filter { it.id !in used && isCardPurchase(it, narration, bankName(s.sourceApp), date, s.amountPaise, s.type, zone) }
+                .minByOrNull { abs(it.timestamp - s.timestamp) }?.let { used += it.id; s to it }
+        }
     }
 
     /** Whether two statement payments' original texts name the same line, whatever bank they were filed under. */

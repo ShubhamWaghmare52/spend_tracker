@@ -1,5 +1,6 @@
 package com.shubham.spendtracker.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.Intent
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -54,7 +55,7 @@ fun SplitsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var editingUpi by remember { mutableStateOf(false) }
+    var editingUpi by rememberSaveable { mutableStateOf(false) }
     fun remind(shares: List<Split>) {
         val owed = shares.map { sp -> byIdOf(txns)[sp.txnId].let { t -> Reminder.Owed(payeeName(t?.merchant), t?.timestamp ?: 0L, sp.sharePaise) } }
         val text = Reminder.text(shares.first().person, owed, upiId)
@@ -128,7 +129,7 @@ fun SplitsScreen(
             }
         }
     }
-    if (!LocalAppLocked.current && editingUpi) {
+    if (editingUpi) WhenUnlocked {
         UpiIdDialog(upiId, onDismiss = { editingUpi = false }, onSave = { onSetUpiId(it); editingUpi = false })
     }
 }
@@ -181,7 +182,7 @@ private fun byIdOf(txns: List<Transaction>) = txns.associateBy { it.id }
 
 @Composable
 private fun UpiIdDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var text by remember { mutableStateOf(current) }
+    var text by rememberSaveable { mutableStateOf(current) }
     val valid = text.isBlank() || Reminder.isUpiId(text)
     AlertDialog(
         onDismissRequest = onDismiss,

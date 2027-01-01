@@ -1,5 +1,6 @@
 package com.shubham.spendtracker.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
@@ -59,8 +60,8 @@ fun BudgetsScreen(
     modifier: Modifier = Modifier,
     today: java.time.LocalDate = java.time.LocalDate.now(),
 ) {
-    var editing by remember { mutableStateOf<String?>(null) }
-    var adding by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     val monthStart = remember(today) {
         today.withDayOfMonth(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
@@ -141,47 +142,47 @@ fun BudgetsScreen(
     }
 
     // Sheets and dialogs are separate windows above the lock screen: leave them out while locked.
-    if (LocalAppLocked.current) return
-
-    if (adding) {
-        ModalBottomSheet(onDismissRequest = { adding = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-                Text(
-                    "Budget for…",
-                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                // Biggest spending first: the categories most worth a budget.
-                categories.filter { it !in budgets }.forEach { cat ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { adding = false; editing = cat }.padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CategoryAvatar(cat, 36.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Text(cat, Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                        val spent = spentByCat[cat] ?: 0L
-                        if (spent > 0) {
-                            Text(
-                                "${formatRupeesShort(spent)} this month",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+    WhenUnlocked {
+        if (adding) {
+            ModalBottomSheet(onDismissRequest = { adding = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
+                    Text(
+                        "Budget for…",
+                        Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    // Biggest spending first: the categories most worth a budget.
+                    categories.filter { it !in budgets }.forEach { cat ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { adding = false; editing = cat }.padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CategoryAvatar(cat, 36.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Text(cat, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                            val spent = spentByCat[cat] ?: 0L
+                            if (spent > 0) {
+                                Text(
+                                    "${formatRupeesShort(spent)} this month",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    editing?.let { cat ->
-        AmountDialog(
-            "${categoryEmoji(cat)} $cat · monthly budget",
-            budgets[cat] ?: 0L,
-            "Remove budget",
-            onDismiss = { editing = null },
-            onSave = { onSetBudget(cat, it); editing = null },
-        )
+        editing?.let { cat ->
+            AmountDialog(
+                "${categoryEmoji(cat)} $cat · monthly budget",
+                budgets[cat] ?: 0L,
+                "Remove budget",
+                onDismiss = { editing = null },
+                onSave = { onSetBudget(cat, it); editing = null },
+            )
+        }
     }
 }
 

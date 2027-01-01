@@ -1,5 +1,6 @@
 package com.shubham.spendtracker.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -102,7 +103,7 @@ fun SortScreen(txns: List<Transaction>, onSort: (Transaction, String, String?) -
     val startTotal = remember(txns.isEmpty()) { groups.sumOf { it.total }.coerceAtLeast(1) }
     val remaining = groups.sumOf { it.total }
     val choices = remember { Categorizer.all - listOf(Categorizer.OTHER, Categorizer.INCOME) }
-    var picking by remember { mutableStateOf<String?>(null) }
+    var picking by rememberSaveable { mutableStateOf<String?>(null) }
     fun sort(g: MerchantGroup, cat: String, name: String? = null) {
         g.members?.let { shops -> shops.forEach { sort(it, cat) }; return }
         // Each spelling of the payee with a usable key updates all its debits in one go (and takes the name given);
@@ -233,42 +234,43 @@ fun SortScreen(txns: List<Transaction>, onSort: (Transaction, String, String?) -
     }
 
     // Sheets and dialogs are separate windows above the lock screen: leave them out while locked.
-    if (LocalAppLocked.current) return
-    groups.find { it.key == picking }?.let { g ->
-        var name by remember(g.key) { mutableStateOf("") }
-        val canName = g.members == null && Categorizer.merchantKey(g.merchant) != null
-        ModalBottomSheet(onDismissRequest = { picking = null }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
-                Text(
-                    if (g.members != null) "Small shops with no name" else payeeName(g.merchant) ?: "No merchant name",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    if (g.members != null) "All ${g.members.size} shops, ${g.txns.size} payments, now and in future"
-                    else if (g.merchant != null) "Every payment to them, now and in future" else "These ${g.txns.size} payments",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (canName) {
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Name this shop (optional)") },
-                        placeholder = { Text("e.g. Shree Tea Stall") },
-                        supportingText = { Text("Shown instead of ${g.merchant} on every payment") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+    WhenUnlocked {
+        groups.find { it.key == picking }?.let { g ->
+            var name by rememberSaveable(g.key) { mutableStateOf("") }
+            val canName = g.members == null && Categorizer.merchantKey(g.merchant) != null
+            ModalBottomSheet(onDismissRequest = { picking = null }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
+                    Text(
+                        if (g.members != null) "Small shops with no name" else payeeName(g.merchant) ?: "No merchant name",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                }
-                Spacer(Modifier.height(16.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    choices.forEach { cat ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { sort(g, cat, name.takeIf { canName }); picking = null },
-                            label = { Text("${categoryEmoji(cat)} $cat") },
+                    Text(
+                        if (g.members != null) "All ${g.members.size} shops, ${g.txns.size} payments, now and in future"
+                        else if (g.merchant != null) "Every payment to them, now and in future" else "These ${g.txns.size} payments",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (canName) {
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            label = { Text("Name this shop (optional)") },
+                            placeholder = { Text("e.g. Shree Tea Stall") },
+                            supportingText = { Text("Shown instead of ${g.merchant} on every payment") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        choices.forEach { cat ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { sort(g, cat, name.takeIf { canName }); picking = null },
+                                label = { Text("${categoryEmoji(cat)} $cat") },
+                            )
+                        }
                     }
                 }
             }

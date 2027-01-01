@@ -83,7 +83,7 @@ app/src/main/java/com/shubham/spendtracker/
 │              Categorizer                      → merchant → category
 ├── ingest/    SmsReceiver (live SMS), InboxBackfill (past 90 days),
 │              PaymentNotificationListener (UPI apps), IngestLog, CrashReporter
-├── data/      Room database (v5), TransactionRepository, DailyLimit, LowBalance,
+├── data/      Room database (v6), TransactionRepository, DailyLimit, LowBalance,
 │              Budgets, CsvBackup, AutoBackup, SplitMatcher, SplitSuggestions, Reminder, Notifier
 ├── statement/ StatementParser, StatementImport, SheetReaders, PdfReader (.pdf/.xls/.xlsx/.csv), StatementReminder
 ├── takeout/   GooglePayTakeout, TakeoutNames   → payee names from a Google Pay export

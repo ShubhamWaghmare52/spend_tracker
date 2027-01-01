@@ -39,8 +39,8 @@ class FolderProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor =
-        MatrixCursor(arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME))
-            .apply { dir.listFiles()!!.sorted().forEach { addRow(arrayOf(it.name, it.name)) } }
+        MatrixCursor(arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE))
+            .apply { dir.listFiles()!!.sorted().forEach { addRow(arrayOf<Any>(it.name, it.name, it.length())) } }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         // A read-only file opens but fails on the first write, as when storage is full.
@@ -109,5 +109,15 @@ class AutoBackupTest {
     @Test fun onlyTheNewestDaysAreKept() {
         repeat(AutoBackup.KEEP + 2) { write("day $it", today.plusDays(it.toLong())) }
         assertEquals((2..AutoBackup.KEEP + 1).map { "day $it" }, files().toSortedMap().values.toList())
+    }
+
+    @Test fun anAlmostEmptyBackupNeverReplacesFullOnes() {
+        val full = "payment\n".repeat(500)
+        repeat(AutoBackup.KEEP) { write(full, today.minusDays(it.toLong())) }
+        // The app was reinstalled and backup turned on before restoring.
+        write("header")
+        assertEquals(AutoBackup.KEEP, files().values.count { it == full })
+        write(full + "one more")
+        assertEquals(AutoBackup.KEEP, files().size)
     }
 }

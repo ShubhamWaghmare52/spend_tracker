@@ -167,4 +167,12 @@ class RecurringTest {
         val kept = RecurringDetector.detect(txns, LocalDate.parse("2026-10-20"), zone, dismissed = setOf(netflix.dismissKey))
         assertEquals(listOf("Spotify"), kept.map { it.merchant })
     }
+
+    @Test fun twoPeopleSharingAFirstNameStaySeparate() {
+        val txns = listOf(
+            pay("RAHUL SHARMA", "2026-09-05", 5000, "Transfers"), pay("RAHUL SHARMA", "2026-10-05", 5000, "Transfers"),
+            pay("RAHUL PATIL", "2026-11-02", 5200, "Transfers"),
+        )
+        assertEquals(LocalDate.parse("2026-11-05"), RecurringDetector.detect(txns, LocalDate.parse("2026-11-03"), zone).single().nextDue)
+    }
 }

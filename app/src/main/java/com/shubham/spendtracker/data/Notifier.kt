@@ -69,7 +69,11 @@ object Notifier {
         val history = if (checkUnusual || checkLow) context.spendApp.repository.allOnce() else null
         if (checkLow) LowBalance.checkAndNotify(context, history)
         if (checkUnusual && history != null) {
-            added.forEach { t -> UnusualPayments.check(t, history)?.let { notifyUnusual(context, t, it) } }
+            // As stored now: the payment may have become a transfer between the user's own accounts since.
+            added.forEach { new ->
+                val t = history.find { it.id == new.id } ?: return@forEach
+                UnusualPayments.check(t, history)?.let { notifyUnusual(context, t, it) }
+            }
         }
     }
 

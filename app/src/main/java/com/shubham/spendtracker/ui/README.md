@@ -63,11 +63,14 @@ and through `TxnActions`.
 ## Invariants
 
 - **Nothing above the lock screen.** Sheets, dialogs and menus are separate windows, so they must not be
-  composed while `LocalAppLocked.current` is true. Screens return early or guard each one. Windows opened
+  composed while `LocalAppLocked.current` is true. Put them in `WhenUnlocked`, which also brings back what was
+  typed. Windows opened
   inside `TxnDetailContent`, such as `SplitDialog`, rely on the host leaving that content out.
+- **Anything typed is `rememberSaveable`**, so it outlives a lock or a turn of the screen (not the PDF password).
+  A sheet has its own saved state, so `TxnDetailSheet` hands its content the screen's.
 - **Amounts are paise in a `Long`.** Format them with `formatRupees` or `formatRupeesShort`, which honour
   `AmountMask.hidden`. Pass `maskable = false` only where the real value is needed, such as notifications,
-  or widget content that has already applied the privacy rules. Payment search compares raw amounts instead.
+  or widget content that has already applied the privacy rules. Show an original message through `shownMessage`. Payment search compares raw amounts instead.
 - **Sums use `counted`** (`data/Paybacks.kt`), where paid-back shares are taken off; lists show the real rows.
 - **Self transfers are not spending.** Totals exclude `Categorizer.SELF`. `PaymentQuery.matches` does not
   exclude it, so lists can show self transfers that the totals leave out.
@@ -84,7 +87,7 @@ and through `TxnActions`.
 ## Side Effects
 
 - No direct database, preference or network access in the composables. Changes go through callbacks.
-- `OverviewViewModel` reads `repository.transactions`, `repository.upcoming`, `DismissedGaps` and
+- `OverviewViewModel` reads `repository.transactions`, `repository.splits`, `repository.upcoming`, `DismissedGaps` and
   `DismissedRecurring`. It computes on `Dispatchers.Default`, checks the date every minute while collected,
   and stops 5 seconds after the last collector leaves.
 - `SplitsScreen` opens the system share chooser with the text from `Reminder.text`.

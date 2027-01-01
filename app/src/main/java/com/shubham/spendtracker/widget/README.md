@@ -27,7 +27,7 @@ Both providers are registered in `app/src/main/AndroidManifest.xml`. Their sizes
 
 ### When widgets redraw
 
-- `SpendApp.onCreate` collects payments, the daily limit and app settings, and calls `SpendWidget.refresh`
+- `SpendApp.onCreate` collects payments, splits, the daily limit and app settings, and calls `SpendWidget.refresh`
   after a 150 ms debounce.
 - `MainActivity` calls `SpendWidget.refresh` directly in several places.
 - The system calls `onUpdate` on the 30-minute `updatePeriodMillis`, which mainly moves "today" past midnight.

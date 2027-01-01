@@ -236,4 +236,22 @@ class BalancesTest {
         // Only the real ₹297 is reported, not ₹227 followed by ₹70.
         assertEquals(listOf(-29700L), Balances.gaps(rows).map { it.amountPaise })
     }
+
+    @Test fun creditCardSpendsDontTouchTheBankAccount() {
+        val rows = listOf(
+            txn(1, TxnType.DEBIT, 10_000, "AD-HDFCBK-S", "INR 100.00 debited from HDFC Bank XX3156. Avl bal:INR 10,000.00", "3156"),
+            txn(2, TxnType.DEBIT, 25_000, "AD-HDFCBK-S", "Rs.250 spent on HDFC Bank Credit Card xx1234 at CAFE", "1234"),
+            txn(3, TxnType.DEBIT, 10_000, "AD-HDFCBK-S", "INR 100.00 debited from HDFC Bank XX3156. Avl bal:INR 9,900.00", "3156"),
+        )
+        assertEquals(1_000_000L, Balances.latest(rows.take(2)).single().balancePaise)
+        assertTrue(Balances.gaps(rows).isEmpty())
+    }
+
+    @Test fun aShortAccountNumberIsTheLongerOneItEnds() {
+        val rows = listOf(
+            txn(1, TxnType.DEBIT, 10_000, "AD-CANBNK-S", "Rs.100 debited from A/c XXX882. Avl bal:INR 10,000.00", "882"),
+            txn(2, TxnType.DEBIT, 10_000, "Statement: Canara Bank", "Canara Bank statement, 2026-10-01: X", "5882", TxnSource.STATEMENT),
+        )
+        assertEquals(990_000L, Balances.latest(rows).single().balancePaise)
+    }
 }

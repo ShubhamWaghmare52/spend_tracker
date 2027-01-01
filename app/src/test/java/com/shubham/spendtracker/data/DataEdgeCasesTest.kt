@@ -310,7 +310,7 @@ class DataEdgeCasesTest {
         val sms = parsed(row(ref = "650000000701"))
         val saved = repo.ingest(sms)!!
         repo.restore(saved, repo.delete(saved))
-        repo.clearSmsImports(0)
+        repo.clearSmsImports(0, repo.allOnce().map { TransactionRepository.messageKey(it.rawText) }.toSet())
         assertTrue(repo.ingest(sms, settleSplits = false) != null)
     }
 
@@ -319,14 +319,14 @@ class DataEdgeCasesTest {
         db.transactions().insert(sms)
         val copy = db.transactions().insert(sms.copy(source = TxnSource.STATEMENT, sourceApp = "Statement: Bank of Baroda", rawText = "line"))
         repo.delete(repo.allOnce().first { it.id == copy })
-        repo.clearSmsImports(0)
+        repo.clearSmsImports(0, repo.allOnce().map { TransactionRepository.messageKey(it.rawText) }.toSet())
         assertTrue(repo.ingest(parsed(sms), settleSplits = false) != null)
         // The same message stored twice, hours apart.
         val text = row(paise = 7_000, raw = "Rs.70 debited from A/c XX1319")
         db.transactions().insert(text)
         val late = db.transactions().insert(text.copy(timestamp = text.timestamp + 2 * hour))
         repo.delete(repo.allOnce().first { it.id == late })
-        repo.clearSmsImports(0)
+        repo.clearSmsImports(0, repo.allOnce().map { TransactionRepository.messageKey(it.rawText) }.toSet())
         assertTrue(repo.ingest(parsed(text.copy(timestamp = text.timestamp + 2 * hour)), settleSplits = false, sentAt = text.timestamp) != null)
     }
 
@@ -480,5 +480,96 @@ class DataEdgeCasesTest {
         assertEquals(listOf(AppSettings.ThemeMode.LIGHT, "asha@okaxis", false), listOf(now.theme, now.upiId, now.appLock))
         assertEquals(0, SettingsBackup.restore(c, saved))
         DailyLimit.setLimit(c, 0); Budgets.set(c, "Food", 0); Budgets.set(c, "Fuel", 0); AppSettings.update(c) { AppSettings.Values() }
+    }
+
+    private val cardSms = "Spent Rs.2399 From HDFC Bank Card x5555 At CLOUDTOOL* PRO PLAN On 2026-10-06:21:35:33 Bal Rs.878.01"
+    private val posLine = "HDFC Bank statement, 2026-10-06: POS 652100XXXXXX5555 627900000001 06OCT26 21:35:33 SAN FRANCISC CLOUDTOOL* PRO PLAN"
+    private fun at(day: Int, hour: Int) = java.time.LocalDate.of(2026, 10, day).atTime(hour, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private fun cardRow(raw: String = cardSms, card: String = "5555", merchant: String = "CLOUDTOOL* PRO PLAN", app: String = "AD-HDFCBK-S") =
+        row(239_900, merchant = merchant, ts = at(6, 21), app = app, raw = raw, last4 = card)
+    private fun posRow(raw: String = posLine, app: String = "Statement: HDFC Bank", merchant: String = "CLOUDTOOL* PRO PLAN") =
+        row(239_900, merchant = merchant, ts = at(6, 17), source = TxnSource.STATEMENT, app = app, raw = raw, last4 = "1234")
+
+    @Test fun aCardPaymentAndItsStatementLineAreOne() = runBlocking {
+        db.transactions().insert(cardRow())
+        db.transactions().insert(posRow())
+        assertEquals(1, repo.removeStatementCopies())
+        assertEquals(TxnSource.SMS, repo.allOnce().single().source)
+    }
+
+    @Test fun aStatementLineWithoutACardNumberNeedsTheSameShop() = runBlocking {
+        val sms = "auto pay facility has been successfully activated on your Debit Card XX6666. An initial amount of Rs. 2399.00 has been debited from your account. Cloudtool can initiate"
+        db.transactions().insert(cardRow(sms, "6666", "Cloudtool", "JD-BOBSMS-S"))
+        db.transactions().insert(posRow("Bank of Baroda statement, 2026-10-06: PRCR/CLOUDTOOL* PRO PLAN/+140000000", "Statement: Bank of Baroda"))
+        db.transactions().insert(posRow("Bank of Baroda statement, 2026-10-06: PRCR/BOOK CORNER/PUNE", "Statement: Bank of Baroda", "BOOK CORNER"))
+        assertEquals(1, repo.removeStatementCopies())
+        assertEquals(setOf("Cloudtool", "BOOK CORNER"), repo.allOnce().map { it.merchant }.toSet())
+    }
+
+    @Test fun anotherCardsOrASecondEqualPaymentStays() = runBlocking {
+        db.transactions().insert(cardRow(card = "7777", raw = cardSms.replace("x5555", "x7777")))
+        db.transactions().insert(posRow())
+        assertEquals(0, repo.removeStatementCopies())
+        db.transactions().insert(cardRow())
+        db.transactions().insert(posRow(posLine.replace("627900000001", "627900000002")))
+        assertEquals(1, repo.removeStatementCopies())
+        assertEquals(3, repo.allOnce().size)
+    }
+
+    @Test fun importingAStatementDoesntAddACardPaymentAgain() = runBlocking {
+        db.transactions().insert(cardRow())
+        val line = com.shubham.spendtracker.statement.StatementLine(java.time.LocalDate.of(2026, 10, 6), posLine.substringAfter(": "), null, 239_900, TxnType.DEBIT, null)
+        val plan = repo.importStatement(com.shubham.spendtracker.statement.BankStatement("HDFC Bank", "1234", null, listOf(line)))
+        assertEquals(0 to 1, plan.add.size to plan.alreadyHere)
+    }
+
+    @Test fun oldSmsAreReadAgainWithoutTouchingTheUsersOwnDetails() = runBlocking {
+        val notice = "Auto Pay HDFC Bank NACH Mandate : Rs. 500.00 UMRN:HDFC7000000000001234 To:NORTHSTAR FINANCE LTD Freq MNTH received today for processing."
+        val imps = "Received! INR 500.00 in HDFC Bank A/c xx1234 On 08-12-26 For IMPS -ACME STUDIO- 650000000902 Avl bal INR 25,785.09"
+        val credit = { ts: Long, raw: String, name: String?, note: String? -> row(type = TxnType.CREDIT, merchant = name, ts = ts, app = "JM-HDFCBK-S", raw = raw, note = note, category = Categorizer.INCOME) }
+        db.transactions().insert(credit(1_000L, notice, null, null))
+        db.transactions().insert(credit(2_000L, notice, null, "keep"))
+        db.transactions().insert(credit(3_000L, imps, null, null))
+        db.transactions().insert(credit(4_000L, imps.replace("902", "903"), "My client", null))
+        db.transactions().insert(row(merchant = "paytm.d90000001@pty", ts = 5_000L, category = Categorizer.TRANSFERS))
+        assertEquals(0, repo.rereadStoredSms { false }.removed)
+        repo.rereadStoredSms { true }
+        val now = repo.allOnce().sortedBy { it.timestamp }
+        assertEquals(listOf(null, "ACME STUDIO", "My client", "paytm.d90000001@pty"), now.map { it.merchant })
+        assertEquals("650000000902", now[1].upiRef)
+        assertEquals(Categorizer.OTHER, now[3].category)
+    }
+
+    @Test fun aReScanKeepsPaymentsTheInboxNoLongerHolds() = runBlocking {
+        db.transactions().insert(row(ts = 1_000L, raw = "still\nthere"))
+        db.transactions().insert(row(ts = 900_000_000L, raw = "deleted from the inbox"))
+        repo.clearSmsImports(0, setOf("still there"))
+        assertEquals("deleted from the inbox", repo.allOnce().single().rawText)
+    }
+
+    @Test fun aLateSmsWithTheSameReferenceIsNotRestoredTwice() = runBlocking {
+        val sent = row(ref = "650000000910")
+        repo.ingest(parsed(sent.copy(timestamp = sent.timestamp + 40 * 60_000)), settleSplits = false, sentAt = sent.timestamp)
+        assertEquals(0, repo.importBackup(listOf(CsvBackup.Row(sent))))
+        assertEquals(1, repo.allOnce().size)
+    }
+
+    @Test fun twoFriendsPayingTheSameAmountAreBothKept() = runBlocking {
+        fun sms(ref: String, ts: Long) = parsed(row(25_000, TxnType.CREDIT, null, ts, ref = ref, last4 = null, raw = "Dear BOB UPI User: Your account is credited with INR 250.00 by UPI Ref No $ref"))
+        fun app(name: String, ts: Long) = NotificationParser.parseText("Google Pay", "$name paid you ₹250.00", ts)!!
+        repo.ingest(sms("650000000911", 1_000_000)); repo.ingest(app("Rahul Desai", 1_002_000))
+        repo.ingest(app("Rahul Desai", 1_003_000)) // shown again
+        repo.ingest(sms("650000000912", 1_060_000)); repo.ingest(app("Neha Joshi", 1_062_000))
+        assertEquals(listOf("Rahul Desai", "Neha Joshi"), repo.allOnce().sortedBy { it.timestamp }.map { it.merchant })
+    }
+
+    @Test fun readingAnSmsAgainNeverMovesItToAnotherPayment() = runBlocking {
+        val sms = parsed(row(25_000, TxnType.CREDIT, null, 1_002_000, last4 = "1234", raw = "Rs.250 credited to A/c XX1234"))
+        fun app(name: String, ts: Long) = NotificationParser.parseText("Google Pay", "$name paid you ₹250.00", ts)!!
+        repo.ingest(app("Rahul Desai", 1_000_000)); repo.ingest(sms)
+        db.transactions().insert(row(25_000, TxnType.CREDIT, "Neha Joshi", 1_060_000, last4 = null, raw = "Neha Joshi paid you ₹250.00").copy(source = TxnSource.NOTIFICATION, sourceApp = "Google Pay"))
+        val before = repo.allOnce()
+        repo.ingest(sms, settleSplits = false)
+        assertEquals(before, repo.allOnce())
     }
 }

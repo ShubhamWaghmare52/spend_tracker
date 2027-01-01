@@ -2,6 +2,7 @@ package com.shubham.spendtracker.ingest
 
 import android.content.Context
 import android.provider.Telephony
+import com.shubham.spendtracker.data.TransactionRepository
 import com.shubham.spendtracker.parser.SmsParser
 import com.shubham.spendtracker.parser.UpcomingParser
 import com.shubham.spendtracker.spendApp
@@ -12,6 +13,15 @@ object InboxBackfill {
 
     /** Start of the window the inbox scan covers. */
     fun windowStart(): Long = System.currentTimeMillis() - DAYS * 24 * 60 * 60 * 1000
+
+    /** The text of every SMS in the window, as [TransactionRepository.messageKey]s. */
+    fun messages(context: Context): Set<String> =
+        context.contentResolver.query(
+            Telephony.Sms.Inbox.CONTENT_URI, arrayOf(Telephony.Sms.BODY),
+            "${Telephony.Sms.DATE} >= ?", arrayOf(windowStart().toString()), null,
+        )?.use { c ->
+            buildSet { while (c.moveToNext()) add(TransactionRepository.messageKey(c.getString(0).orEmpty())) }
+        } ?: error("couldn't read the SMS inbox")
 
     suspend fun run(context: Context): Int {
         val since = windowStart()
@@ -40,7 +50,7 @@ object InboxBackfill {
                     imported++
                 }
             }
-        }
+        } ?: error("couldn't read the SMS inbox")
         IngestLog.log(context, "Inbox backfill: scanned $scanned SMS, $imported payments, $added new, $notices upcoming debits")
         return imported
     }

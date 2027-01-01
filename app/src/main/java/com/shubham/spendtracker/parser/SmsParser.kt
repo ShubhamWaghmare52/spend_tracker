@@ -18,9 +18,20 @@ object SmsParser {
         RegexOption.IGNORE_CASE,
     )
 
-    /** The words that show [text] isn't a payment, or null when nothing does. */
-    private fun ignored(text: String): String? =
-        ignore.find(text)?.value ?: beneficiary.find(text)?.value?.takeIf { !debitedToBeneficiary.containsMatchIn(text) }
+    // "NACH Mandate : Rs. 15000.00 … received today for processing": a request to set up autopay. Its amount is a limit.
+    private val mandateNotice = Regex("""\bmandate\b.{0,200}?\breceived\s+(?:\w+\s+){0,3}for\s+processing\b""", RegexOption.IGNORE_CASE)
+
+    /** Whether an SMS only says a mandate was received, which older versions read as money received. */
+    fun isMandateNotice(body: String): Boolean = mandateNotice.containsMatchIn(body.replace(Regex("""\s+"""), " "))
+
+    // "EMI of Rs.4,120 due on 05-11-26 has been debited from A/c …" is a payment; only one still to come isn't.
+    private val emiDebited = Regex("""\bemi of\b.{0,80}?\bhas been (?:successfully )?debited\b""", RegexOption.IGNORE_CASE)
+    private val emiWords = setOf("emi of", "due on")
+
+    /** The words that show [text] isn't a payment, or null when nothing does. Only the user's bank can say an EMI was taken. */
+    private fun ignored(sender: String, text: String): String? =
+        ignore.findAll(text).map { it.value }
+            .firstOrNull { it.lowercase() !in emiWords || !emiDebited.containsMatchIn(text) || bankName(sender.trim()) == null } ?: mandateNotice.find(text)?.let { "for processing" } ?: beneficiary.find(text)?.value?.takeIf { !debitedToBeneficiary.containsMatchIn(text) }
 
     // The card company confirming a bill payment: the money left the user's bank (already
     // recorded there) and moved to their card. It's neither income nor new spending.
@@ -78,7 +89,7 @@ object SmsParser {
     fun parse(sender: String, body: String, timestamp: Long): ParsedTxn? {
         val text = body.replace(Regex("""\s+"""), " ").trim()
         if (phoneSender.matches(sender.trim()) || promoSender.containsMatchIn(sender.trim())) return null
-        if (ignored(text) != null || cardBillAck.containsMatchIn(text) || !bankContext.containsMatchIn(text)) return null
+        if (ignored(sender, text) != null || cardBillAck.containsMatchIn(text) || !bankContext.containsMatchIn(text)) return null
         if (mandateSetup.containsMatchIn(text)) return initialCharge(sender, body, text, timestamp)
 
         val type = ParseUtils.earliest(text, TxnType.DEBIT to debit, TxnType.CREDIT to credit) ?: return null
@@ -87,7 +98,8 @@ object SmsParser {
         // Line breaks end a name ("UPI/P2A/…/PRIYA S\nAxis Bank"), so read UPI details from the original lines.
         val info = ParseUtils.findUpiInfo(body) ?: ParseUtils.findUpiInfo(text)
         val preps = if (type == TxnType.DEBIT) listOf("to", "at", "towards", "trf to") else listOf("from", "by")
-        val merchant = info?.second ?: ParseUtils.findParty(text, preps)
+        val transfer = if (type == TxnType.CREDIT) ParseUtils.findTransferSender(text) else null
+        val merchant = info?.second ?: transfer?.first ?: ParseUtils.findParty(text, preps)
             ?: (if (type == TxnType.DEBIT) ParseUtils.findCreditedParty(text) ?: ParseUtils.findCardOnParty(text) else null)
             ?: ParseUtils.findInfoParty(text)
             ?: if (apayWallet.containsMatchIn(text)) "Amazon Pay" else null
@@ -97,7 +109,7 @@ object SmsParser {
             type = type,
             merchant = merchant,
             accountLast4 = account.find(text)?.groupValues?.get(1)?.takeLast(4),
-            upiRef = info?.first ?: ParseUtils.findRef(text),
+            upiRef = info?.first ?: transfer?.second ?: ParseUtils.findRef(text),
             timestamp = timestamp,
             source = TxnSource.SMS,
             sourceApp = sender.trim(),
@@ -113,7 +125,7 @@ object SmsParser {
         val text = body.replace(Regex("""\s+"""), " ").trim()
         if (phoneSender.matches(sender.trim())) return "personal number"
         if (promoSender.containsMatchIn(sender.trim())) return "promotional sender"
-        ignored(text)?.let { return "skipped: \"${it.lowercase()}\"" }
+        ignored(sender, text)?.let { return "skipped: \"${it.lowercase()}\"" }
         if (cardBillAck.containsMatchIn(text)) return "card bill payment received"
         if (!bankContext.containsMatchIn(text)) return "no account mentioned"
         if (mandateSetup.containsMatchIn(text)) return "autopay or mandate set-up"

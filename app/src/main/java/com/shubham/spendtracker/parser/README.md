@@ -63,7 +63,8 @@ Typical flow: `SmsParser.parse` or `NotificationParser.parse` -> `ParsedTxn` -> 
 - Each `skipReason` follows the same checks in the same order as its parser. Change them together. A reason may
   quote the matched `ignore` keyword, but no other message text.
 - Setting up or ending a mandate is not a payment, except for an "initial amount" already debited
-  (`SmsParser.initialCharge`).
+  (`SmsParser.initialCharge`). A mandate "received for processing" isn't either (`isMandateNotice`).
+- An "EMI of …" message counts only from a bank's sender ID and when it says the EMI has been debited.
 - A message about a "beneficiary" is skipped unless it says the user's account was debited (`debitedToBeneficiary`).
 - "of" ends a payee name only before an amount or a bank or account (`ParseUtils.OF_STOP`).
 - `UpcomingParser` accepts due dates from one day before the notice to `MAX_AHEAD_DAYS` (45) after it.
@@ -72,16 +73,18 @@ Typical flow: `SmsParser.parse` or `NotificationParser.parse` -> `ParsedTxn` -> 
   half of a self transfer.
 - The same UPI ref and direction always match, whatever the time gap or amount.
 - Without a shared ref, the normal match window is `WINDOW_MS` (3 minutes). When both rows are standing debits
-  (ACH, mandate, autopay) it is `STANDING_WINDOW_MS` (24 hours). Both need the same amount and direction,
+  (ACH, mandate, autopay, EMI) it is `STANDING_WINDOW_MS` (24 hours). Both need the same amount and direction,
   and two different UPI refs never match. Within 3 minutes, two rows from one source match only on identical text,
-  or when a UPI app reposts a notification already merged with its SMS (`isRepost`). The 24-hour match also rejects
-  two different account numbers.
+  or when a UPI app reposts a notification already merged with its SMS (`isRepost`). When several rows fit, one the
+  same app has already named comes last, unless it has this payee. The 24-hour match also rejects two different
+  account numbers and two SMS naming different companies (`payeesDiffer`).
+- Account numbers are compared with `Deduper.accountsDiffer`: "908" and "4908" are the same account.
 - `Deduper.merge` keeps the stored row's category, timestamp and source; when an SMS merges into a
   notification row, `rawText` becomes the SMS text. It joins source names with `" + "`,
   and `isMergedWithApp`, `sourceLabel` and `bankName` rely on that separator.
 - `Deduper.sameRecord` needs the same amount and direction, and no conflicting account number or UPI ref. Identical
-  timestamps then match. Within `WINDOW_MS`, a shared UPI ref matches, and so does identical text unless either row
-  is `MANUAL` or `STATEMENT`.
+  timestamps then match, and so does a shared UPI ref at any distance. Within `WINDOW_MS`, identical text matches unless
+  either row is `MANUAL` or `STATEMENT`.
 - The order of `Categorizer.rules` matters because the first match wins. Keywords of four letters or fewer must
   match whole words.
 - A credit is always `INCOME`, or `SELF` for a wallet top-up receipt.

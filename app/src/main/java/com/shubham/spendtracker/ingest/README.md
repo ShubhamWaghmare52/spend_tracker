@@ -20,6 +20,8 @@ Parsing rules belong in `parser`. Merging, storage and split settlement belong i
 | `InboxBackfill.run(context)` | Called by `MainActivity.backfillOnce` | Scans the last 90 days of the inbox |
 
 - `InboxBackfill.run` returns the number of SMS that parsed as payments, including ones merged into existing rows.
+- `InboxBackfill.messages(context)` is the text of every SMS in the window. It and `run` throw when the inbox can't be
+  read; `backfillOnce` then clears nothing and tries again later.
 - `InboxBackfill.windowStart()` is the start of the scan window. `backfillOnce` also uses it to clear old imports.
 - `PaymentNotificationListener.isEnabled(context)` tells whether the user has granted notification access.
 

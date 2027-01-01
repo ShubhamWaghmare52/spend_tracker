@@ -68,7 +68,7 @@ Passes 2 and 3 also require matching last four digits when both sides have them 
 - None on stored data. `GooglePayTakeout.read` consumes the given stream, and for a zip closes it.
 - `read` throws `IllegalArgumentException` with a message for the user when a file opened directly is
   too large, or when no recognised Google Pay file is found. A recognised file with no completed payments
-  returns an empty list.
+  returns an empty list, but a CSV with only its header row isn't recognised and throws.
 - Saving names and categories happens in `TransactionRepository.importGooglePayNames`.
 
 ## Dependencies

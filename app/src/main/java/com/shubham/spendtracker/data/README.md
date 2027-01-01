@@ -10,20 +10,20 @@ database; the other files hold preferences, spending alerts, split matching and 
 
 ### Database
 
-- `Transaction`, `MerchantCategory`, `Split`, `UpcomingDebit`, `PayeeName`, `MerchantAlias` (`Transaction.kt`):
-  the six Room entities. `Tags` parses and joins the comma-separated tag column.
+- `Transaction`, `MerchantCategory`, `Split`, `UpcomingDebit`, `PayeeName`, `MerchantAlias`, `RemovedPayment` (`Transaction.kt`):
+  the seven Room entities. `Tags` parses and joins the comma-separated tag column.
 - `TransactionDao`, `AppDatabase` (`AppDatabase.kt`): queries, version 6 of the schema and the migrations from 1 up.
 - `TransactionRepository` (`TransactionRepository.kt`), built once in `SpendApp.repository`:
 
 | Purpose | Functions |
 | --- | --- |
 | Observe | `transactions`, `splits`, `upcoming` |
-| Record | `ingest` (null when merged into an existing row), `addManual`, `saveUpcoming`, `dismissUpcoming` |
+| Record | `ingest` (null when merged into an existing row, or when the user removed that payment), `addManual`, `saveUpcoming`, `dismissUpcoming` |
 | Edit | `setCategory`, `saveNote`, `renamePayee`, `sortPayee`, `delete`, `restore` |
 | Split | `split`, `addPaidBackShares`, `removeSplits`, `setSettled` |
 | Import and export | `importStatement`, `importGooglePayNames`, `importBackup`, `backupCsv` |
 | Query | `spentSince`, `debitsSince`, `spentInCategorySince`, `allOnce` |
-| Re-read and repair | `clearSmsImports`, `reparseNotifications`, `removeCopies`, `removeStatementCopies`, `repairStatementSelfTransfers`, `recategoriseOther`, `markWalletTopUps`, `resolveTruncatedPayees`, `learnPayeeNamesFromHistory` |
+| Re-read and repair | `clearSmsImports`, `rereadStoredSms`, `reparseNotifications`, `removeCopies`, `removeStatementCopies`, `repairStatementSelfTransfers`, `recategoriseOther`, `markWalletTopUps`, `resolveTruncatedPayees`, `learnPayeeNamesFromHistory` |
 
 - `ManualPayment` (`ManualPayment.kt`): a payment typed in by the user.
 
@@ -42,7 +42,7 @@ database; the other files hold preferences, spending alerts, split matching and 
   palette, UPI ID. `update` saves and publishes.
 - `DailyLimit`, `Budgets`, `LowBalance`: each keeps its threshold and has a `checkAndNotify`.
 - `Notifier` (`Notifier.kt`): every notification, one `Channel` per kind. Call `afterNewPayment` after live
-  payments, not after an inbox import.
+  payments, and with an empty list after one the user added (no unusual-payment check), not after an inbox import.
 - `DismissedGaps`, `DismissedRecurring`: suggestions the user hid.
 
 ### Backups
@@ -52,7 +52,8 @@ database; the other files hold preferences, spending alerts, split matching and 
 - `SettingsBackup` (`SettingsBackup.kt`): settings, limits, budgets and hidden suggestions as `Extra`s. The repository adds
   learned names, categories and removed payments.
 - `AutoBackup` (`AutoBackup.kt`): the weekly backup to a chosen folder; keeps the newest `KEEP` (4) files.
-  `write` removes the day's earlier file only once the new one is written.
+  `write` removes the day's earlier file only once the new one is written, and removes nothing while the folder holds
+  a backup more than twice the new one's size (the app was reinstalled and not restored yet).
 - `BackupReminder` (`BackupReminder.kt`): `due` says whether to nudge the user about backups.
 - `RemovedRowsBackup` (`RemovedRowsBackup.kt`): saves rows a statement cleanup is about to delete; null if it couldn't.
 
@@ -61,7 +62,7 @@ database; the other files hold preferences, spending alerts, split matching and 
 - Amounts are positive `Long` paise; `type` gives the direction. Times are epoch milliseconds.
 - `ingestLock` is a non-reentrant `Mutex`. Code that already holds it must call the private helpers
   (`ingestLocked`, `learnPayeeNamesLocked`, `removeStatementCopiesLocked` and so on), never a public function that
-  locks. Simple edits such as `split`, `setCategory`, `saveNote` and `delete` don't take it.
+  locks. Simple edits such as `split`, `setCategory` and `saveNote` don't take it; `delete` and `restore` do.
 - `splits.txnId` has no foreign key. Code that deletes a payment must deal with its splits itself.
 - An entity change needs a version bump in `AppDatabase`, a `Migration` registered in `create`, and the exported
   schema under `app/schemas`. `MigrationTest` checks migrations from version 2 up; 1 to 2 has no exported schema or test.
@@ -69,12 +70,15 @@ database; the other files hold preferences, spending alerts, split matching and 
   settled again.
 - `merchant_categories` and `merchant_aliases` are keyed by `Categorizer.merchantKey`; `payee_names` by the
   lowercased UPI ID or other payee text without spaces, such as a one-word merchant or a cut-off UPI ID.
-- `importStatement`, `removeStatementCopies` and `repairStatementSelfTransfers` can delete statement rows. They hand
+- `importStatement`, `removeStatementCopies` and `repairStatementSelfTransfers` can delete statement rows, and
+  `rereadStoredSms` SMS rows that are only mandate notices. They hand
   the rows to `backUpRemoved` first and delete none if it returns false. The default callback saves nothing and
   returns true, so callers must supply one. Rows with splits are never deleted; when one line of a re-imported statement
   now reads with another amount, its split row takes that amount, unless the shares add up to more.
 - Statement clean-up turns a credit back from Self transfer only when a debit with its UPI ref and amount exists or
   was just removed. Without one, the user filed it.
+- `clearSmsImports` removes only rows whose message is among the inbox texts it is given (as `messageKey`s): nothing
+  else could bring the others back.
 - `importBackup` never replaces what is on the phone: a payment already here takes the backup's note, tags,
   splits, payee, account and UPI ref only where it has none, and its category only if none was picked. Picked debit categories are remembered
   for merchants that have none, except "Other", and Self transfer on a payment with a UPI ref (that may be automatic).

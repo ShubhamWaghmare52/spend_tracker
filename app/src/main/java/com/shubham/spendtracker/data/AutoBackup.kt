@@ -21,7 +21,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * A weekly CSV backup (payments and splits) into a folder the user picked, e.g. one their cloud drive
- * syncs. Keeps the newest [KEEP] files, so one bad week can't replace the only good copy.
+ * syncs. Keeps the newest [KEEP] files, so one bad week can't replace the only good copy, and
+ * removes none while a new backup is far smaller than an old one.
  */
 object AutoBackup {
     data class State(val folder: Uri? = null, val folderName: String? = null, val lastAt: Long = 0, val lastOk: Boolean = true) {
@@ -90,7 +91,8 @@ object AutoBackup {
         val resolver = context.contentResolver
         val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         val name = "$PREFIX$today.csv"
-        val earlier = backups(context, tree).filter { it.second.startsWith("$PREFIX$today") }.map { it.first }
+        val before = backups(context, tree)
+        val earlier = before.filter { it.name.startsWith("$PREFIX$today") }.map { it.uri }
         val file = DocumentsContract.createDocument(resolver, parent, "text/csv", name) ?: error("couldn't create $name")
         try {
             resolver.openOutputStream(file)?.use { it.write(csv) } ?: error("couldn't write $name")
@@ -99,24 +101,29 @@ object AutoBackup {
             if (file !in earlier) runCatching { DocumentsContract.deleteDocument(resolver, file) }
             throw e
         }
+        // Far smaller than one already here: the app was reinstalled and this folder may hold the only copy of
+        // the old payments, so nothing is removed until a backup is about as big again.
+        if (before.any { it.size > csv.size * 2L }) return
         // The backup is safe now; tidying up after it can't make it a failed one.
         runCatching {
             val replaced = earlier.filter { it != file }
             replaced.forEach { DocumentsContract.deleteDocument(resolver, it) }
             if (replaced.isNotEmpty()) runCatching { DocumentsContract.renameDocument(resolver, file, name) }
-            backups(context, tree).sortedByDescending { it.second }.drop(KEEP).forEach { DocumentsContract.deleteDocument(resolver, it.first) }
+            backups(context, tree).sortedByDescending { it.name }.drop(KEEP).forEach { DocumentsContract.deleteDocument(resolver, it.uri) }
         }.onFailure { IngestLog.error(context, "AutoBackup tidy-up", it) }
     }
 
-    /** This app's backups in the folder, as (document, file name). */
-    private fun backups(context: Context, tree: Uri): List<Pair<Uri, String>> {
+    private data class Backup(val uri: Uri, val name: String, val size: Long)
+
+    /** This app's backups in the folder. */
+    private fun backups(context: Context, tree: Uri): List<Backup> {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_SIZE)
         return context.contentResolver.query(children, cols, null, null, null)?.use { c ->
             buildList {
                 while (c.moveToNext()) {
                     val name = c.getString(1).orEmpty()
-                    if (name.startsWith(PREFIX) && name.endsWith(".csv")) add(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)) to name)
+                    if (name.startsWith(PREFIX) && name.endsWith(".csv")) add(Backup(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)), name, c.getLong(2)))
                 }
             }
         }.orEmpty()

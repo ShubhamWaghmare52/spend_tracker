@@ -24,7 +24,11 @@ internal object ParseUtils {
         Regex("""(?:rs\.?|inr|₹)\s*:?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
 
     // Amounts preceded by these words are balances/limits, not the payment itself.
-    private val notPaymentAmount = Regex("""(bal|balance|limit|avl|available)[^0-9]{0,12}$""", RegexOption.IGNORE_CASE)
+    // Not inside a name: "IQBAL paid you ₹500", "ACME LIMITED paid you ₹500".
+    private val notPaymentAmount = Regex(
+        """(?:^|[^a-z])(?:avl|available|limit(?!ed)|(?:clr|clear|tot|total|cur|curr|net|ac)?bal(?:ances?)?(?![a-z]))[^0-9]{0,12}$""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun findAmountPaise(text: String): Long? {
         for (m in amountRegex.findAll(text)) {
@@ -108,6 +112,15 @@ internal object ParseUtils {
 
     fun findUpiInfo(text: String): Pair<String, String?>? =
         upiInfo.find(text)?.let { it.groupValues[1] to cleanParty(it.groupValues[2]) }
+
+    // HDFC credits: "For IMPS -ACME STUDIO- 650000000901" and "for XXXXXXXXXX9999-TPT-<remark>-R K DESAI AND CO.Avl bal".
+    private val impsSender = Regex("""\bfor\s+imps\s*-\s*(.{2,60}?)\s*-\s*(\d{12})\b""", RegexOption.IGNORE_CASE)
+    private val tptSender = Regex("""\bfor\s+[x*\d]{6,}-TPT-(.{2,100}?)\s*(?:\.\s*|\s)(?:avl|bal)\b""", RegexOption.IGNORE_CASE)
+
+    /** Who sent an IMPS or same-bank transfer, and its reference when the SMS has one. */
+    fun findTransferSender(text: String): Pair<String?, String?>? =
+        impsSender.find(text)?.let { cleanParty(it.groupValues[1]) to it.groupValues[2] }
+            ?: tptSender.find(text)?.let { cleanParty(it.groupValues[1].substringAfterLast('-')) to null }
 
     fun findRef(text: String): String? = refRegex.find(text)?.groupValues?.get(1)
 }

@@ -77,7 +77,7 @@ object IngestLog {
     /** One line describing what happened to a parsed payment. */
     fun describe(parsed: ParsedTxn, saved: Transaction?): String {
         val rupees = "₹%d.%02d".format(parsed.amountPaise / 100, parsed.amountPaise % 100)
-        val outcome = if (saved != null) "saved #${saved.id}" else "duplicate (merged)"
+        val outcome = if (saved != null) "saved #${saved.id}" else "already recorded or removed"
         return "$outcome $rupees ${parsed.type} merchant=${parsed.merchant ?: "?"} ref=${parsed.upiRef ?: "-"}"
     }
 

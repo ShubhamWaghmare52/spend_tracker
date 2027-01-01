@@ -289,9 +289,13 @@ class TransactionRepository(private val dao: TransactionDao) {
      * So are rows whose category only the row itself remembers; the re-scan merges into those.
      * So are rows merged with a UPI app's notification whose SMS still reads as the same payment: the inbox
      * holds only the SMS, so re-reading would lose the app's payee name, and the re-scan merges into them.
+     * So are rows whose message isn't among [inInbox] (see [messageKey]): the user deleted it, or it came from another phone.
      */
-    suspend fun clearSmsImports(since: Long) = ingestLock.withLock {
-        dao.deleteAll(dao.smsImportsSince(since).filterNot { hasPickedCategoryOfItsOwn(it) || Deduper.keepsAppDetails(it) })
+    suspend fun clearSmsImports(since: Long, inInbox: Set<String>) = ingestLock.withLock {
+        dao.deleteAll(
+            dao.smsImportsSince(since).filter { messageKey(it.rawText) in inInbox }
+                .filterNot { hasPickedCategoryOfItsOwn(it) || Deduper.keepsAppDetails(it) },
+        )
     }
 
     /**
@@ -356,6 +360,45 @@ class TransactionRepository(private val dao: TransactionDao) {
             count++
         }
         count
+    }
+
+    /** What [rereadStoredSms] did: rows removed and rows corrected, and whether the safety copy failed. */
+    data class Reread(val removed: Int, val changed: Int, val copyFailed: Boolean)
+
+    /**
+     * Applies parser fixes to SMS payments already stored, whatever their age (the inbox re-scan reaches back 90 days):
+     * mandate notices once read as income are removed, missing payees and references are filled in, and shops once
+     * taken for people leave Transfers. Rows with a note, tags or splits aren't removed; picked categories stay.
+     */
+    suspend fun rereadStoredSms(backUpRemoved: suspend (List<Transaction>) -> Boolean): Reread = ingestLock.withLock {
+        val withSplits = dao.allSplits().map { it.txnId }.toSet()
+        val all = dao.all()
+        val notices = all.filter {
+            it.source == TxnSource.SMS && it.note == null && it.tags == null && it.id !in withSplits && SmsParser.isMandateNotice(it.rawText)
+        }
+        if (notices.isNotEmpty() && !backUpRemoved(notices)) return@withLock Reread(0, 0, copyFailed = true)
+        dao.deleteAll(notices)
+        var changed = 0
+        val own = ownPayees()
+        for (row in all - notices.toSet()) {
+            var now = row
+            if (row.source == TxnSource.SMS && row.merchant == null) {
+                val parsed = SmsParser.parse(row.sourceApp.substringBefore(" + "), row.rawText, row.timestamp)
+                    ?.takeIf { it.type == row.type && it.amountPaise == row.amountPaise }
+                val name = parsed?.merchant
+                if (name != null) now = now.copy(merchant = dao.payeeName(name.trim().lowercase()) ?: name, upiRef = row.upiRef ?: parsed.upiRef)
+            }
+            val misfiled = row.category == Categorizer.TRANSFERS && '@' in row.merchant.orEmpty() && !Categorizer.looksLikePerson(row.merchant)
+            if (row.type == TxnType.DEBIT && (misfiled || (now != row && row.category == Categorizer.OTHER))) {
+                val picked = Categorizer.merchantKey(now.merchant)?.let { dao.merchantCategory(it) }
+                now = now.copy(category = picked ?: Categorizer.categorize(now.type, now.merchant, now.rawText, own))
+            }
+            if (now != row) {
+                dao.update(now)
+                changed++
+            }
+        }
+        Reread(notices.size, changed, copyFailed = false)
     }
 
     /**
@@ -454,7 +497,7 @@ class TransactionRepository(private val dao: TransactionDao) {
             if (s in toDelete || s.source != TxnSource.STATEMENT || s.sourceApp != unknownPrefix) continue
             val match = namedStatements.firstOrNull { o ->
                 o.id !in usedNamed && o.amountPaise == s.amountPaise && o.type == s.type &&
-                    (s.accountLast4 == null || o.accountLast4 == null || s.accountLast4 == o.accountLast4) &&
+                    !Deduper.accountsDiffer(s.accountLast4, o.accountLast4) &&
                     (s.upiRef == null || o.upiRef == null || s.upiRef == o.upiRef) &&
                     dayOf(s) == dayOf(o)
             }
@@ -740,7 +783,7 @@ class TransactionRepository(private val dao: TransactionDao) {
 
     /**
      * Removes statement rows that repeat a payment already recorded from an SMS or a UPI app: the same UPI ref,
-     * direction and amount on the same account. The SMS/app row is kept (it has the live time and payee name)
+     * direction and amount on the same account, or a debit card purchase ([StatementImport.cardCopies]). The SMS/app row is kept (it has the live time and payee name)
      * and takes over the statement row's note, tags and category if it had none of its own. Statement rows with
      * splits are left alone. Rows go to [backUpRemoved] before they're deleted, and stay if it returns false.
      * Returns how many were removed.
@@ -756,23 +799,30 @@ class TransactionRepository(private val dao: TransactionDao) {
         val keepUpdates = mutableMapOf<Long, Transaction>()
         val all = dao.all()
         val byId = all.associateBy { it.id }
+        fun drop(s: Transaction, other: Transaction) {
+            val kept = keepUpdates[other.id] ?: other
+            keepUpdates[other.id] = kept.copy(
+                note = kept.note ?: s.note,
+                tags = kept.tags ?: s.tags,
+                accountLast4 = kept.accountLast4 ?: s.accountLast4,
+                category = if (kept.category == Categorizer.OTHER) s.category else kept.category,
+            )
+            remove += s
+        }
         for (group in all.filter { it.upiRef != null }.groupBy { it.upiRef }.values) {
             if (group.size < 2) continue
             for (s in group) {
                 if (s.source != TxnSource.STATEMENT || s in remove || dao.splitsFor(s.id).isNotEmpty()) continue
                 val other = group.firstOrNull { o ->
                     o.source != TxnSource.STATEMENT && o.type == s.type && o.amountPaise == s.amountPaise &&
-                        (s.accountLast4 == null || o.accountLast4 == null || s.accountLast4 == o.accountLast4)
+                        !Deduper.accountsDiffer(s.accountLast4, o.accountLast4)
                 } ?: continue
-                val kept = keepUpdates[other.id] ?: other
-                keepUpdates[other.id] = kept.copy(
-                    note = kept.note ?: s.note,
-                    tags = kept.tags ?: s.tags,
-                    accountLast4 = kept.accountLast4 ?: s.accountLast4,
-                    category = if (kept.category == Categorizer.OTHER) s.category else kept.category,
-                )
-                remove += s
+                drop(s, other)
             }
+        }
+        val gone = remove.map { it.id }.toSet()
+        for ((s, sms) in StatementImport.cardCopies(all.filter { it.id !in gone })) {
+            if (dao.splitsFor(s.id).isEmpty()) drop(s, sms)
         }
         if (remove.isEmpty()) return 0
         if (!backUpRemoved(remove)) return 0
@@ -957,6 +1007,11 @@ class TransactionRepository(private val dao: TransactionDao) {
     }
 
     companion object {
+        private val spaces = Regex("""\s+""")
+
+        /** An SMS's text as [clearSmsImports] compares it: a backup can change its line breaks. */
+        fun messageKey(text: String): String = text.replace(spaces, " ").trim()
+
         /** How long past its due day a notice is kept (the Overview shows it for a day or two after). */
         const val UPCOMING_KEEP_MS = 30L * 24 * 60 * 60 * 1000
 

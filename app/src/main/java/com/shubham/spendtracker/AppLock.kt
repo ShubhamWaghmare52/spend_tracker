@@ -1,6 +1,7 @@
 package com.shubham.spendtracker
 
 import android.os.Build
+import android.widget.Toast
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -27,6 +28,14 @@ object AppLock {
             ContextCompat.getMainExecutor(activity),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+
+                // Without a reason the prompt just closes, e.g. when the phone's screen lock was removed.
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    val cancelled = errorCode in setOf(BiometricPrompt.ERROR_CANCELED, BiometricPrompt.ERROR_USER_CANCELED, BiometricPrompt.ERROR_NEGATIVE_BUTTON)
+                    if (cancelled) return
+                    val why = if (available(activity)) errString else "Set a screen lock in the phone's Settings to unlock"
+                    Toast.makeText(activity, why, Toast.LENGTH_LONG).show()
+                }
             },
         )
         val info = BiometricPrompt.PromptInfo.Builder()

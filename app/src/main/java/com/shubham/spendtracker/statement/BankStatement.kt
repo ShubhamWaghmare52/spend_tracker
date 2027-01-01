@@ -50,7 +50,8 @@ open class NotAStatement(message: String) : IllegalArgumentException(message)
 object StatementParser {
     private enum class Role { DATE, VALUE_DATE, NARRATION, REF, DEBIT, CREDIT, AMOUNT, TYPE, BALANCE }
 
-    private class Columns(val map: Map<Role, Int>) {
+    /** [balanceSide]: a second Dr/Cr column, right after the balance, that says whether the account is overdrawn. */
+    private class Columns(val map: Map<Role, Int>, val balanceSide: Int? = null) {
         operator fun get(r: Role) = map[r]
         val date get() = map[Role.DATE] ?: map[Role.VALUE_DATE]
         val usable get() = date != null && ((Role.DEBIT in map && Role.CREDIT in map) || Role.AMOUNT in map)
@@ -106,26 +107,29 @@ object StatementParser {
             }
             val narration = cols[Role.NARRATION]?.let { sheet.text(r, it)?.trim() }.orEmpty()
             val ref = cols[Role.REF]?.let { sheet.text(r, it)?.trim() }?.trimStart('0')?.takeIf { it.any(Char::isLetterOrDigit) }
-            val balance = cols[Role.BALANCE]?.let { Amounts.parse(cells[it]) }?.let { (v, hint) -> if (hint == TxnType.DEBIT) -v else v }
+            val balance = cols[Role.BALANCE]?.let { Amounts.parse(cells[it]) }?.let { (v, hint) ->
+                val side = hint ?: cols.balanceSide?.let { Amounts.typeWord(sheet.text(r, it)) }
+                if (side == TxnType.DEBIT) -abs(v) else v
+            }
             val raw = if (cols[Role.DEBIT] != null && cols[Role.CREDIT] != null) {
                 val out = Amounts.parse(cells[cols[Role.DEBIT]!!])?.first?.let(::abs)?.takeIf { it > 0 }
                 val inn = Amounts.parse(cells[cols[Role.CREDIT]!!])?.first?.let(::abs)?.takeIf { it > 0 }
                 when {
                     out != null -> Raw(date, narration, ref, out, TxnType.DEBIT, false, balance, r)
                     inn != null -> Raw(date, narration, ref, inn, TxnType.CREDIT, false, balance, r)
-                    else -> {
-                        if (raws.isEmpty() && balance != null && narration.contains("opening", ignoreCase = true)) {
-                            openingBalance = balance
-                        }
-                        null
-                    }
+                    else -> null
                 }
             } else {
                 val (value, hint) = Amounts.parse(cells[cols[Role.AMOUNT]!!]) ?: (0L to null)
                 val type = cols[Role.TYPE]?.let { Amounts.typeWord(sheet.text(r, it)) } ?: hint
                 if (value == 0L) null else Raw(date, narration, ref, abs(value), type, value < 0, balance, r)
             }
-            if (raw != null) { raws += raw; lastUsed = r }
+            if (raw != null) {
+                raws += raw
+                lastUsed = r
+            } else if (raws.isEmpty() && balance != null && narration.contains("opening", ignoreCase = true)) {
+                openingBalance = balance
+            }
         }
         if (raws.isEmpty()) throw NotAStatement("This statement has no payments in it")
 
@@ -146,25 +150,27 @@ object StatementParser {
         val last4 = headerTexts.firstNotNullOfOrNull { accountNo.find(it)?.groupValues?.get(1)?.filter(Char::isDigit)?.takeIf { d -> d.length >= 4 }?.takeLast(4) }
         val holder = holderName(sheet, headerRow)
 
+        // A total or a footer read as a date lands far from the rest: keep the run of dates around the middle that
+        // has no gap of over a year in it. A statement covering several years is one such run.
+        val dates = raws.map { it.date }.distinct().sorted()
+        val at = dates.indexOf(raws.map { it.date }.sorted()[raws.size / 2])
+        fun near(a: LocalDate, b: LocalDate) = abs(ChronoUnit.DAYS.between(a, b)) <= 400
+        var from = at
+        while (from > 0 && near(dates[from - 1], dates[from])) from--
+        var to = at
+        while (to < dates.lastIndex && near(dates[to], dates[to + 1])) to++
+        val inRange = raws.filter { it.date in dates[from]..dates[to] }
+
+
         // Oldest first, whichever way the bank lists them.
         // On a one-day statement only the balances tell.
         fun fits(rows: List<Raw>) = rows.zipWithNext().count { (a, b) ->
             a.balance != null && b.balance != null && b.type != null &&
                 a.balance + (if (b.type == TxnType.CREDIT) b.amount else -b.amount) == b.balance
         }
-        val reversed = raws.first().date > raws.last().date ||
-            (raws.first().date == raws.last().date && fits(raws.reversed()) > fits(raws))
-        val ordered = if (reversed) raws.reversed() else raws
-        // A total or a footer read as a date lands far from the rest: keep the run of dates around the middle that
-        // has no gap of over a year in it. A statement covering several years is one such run.
-        val dates = ordered.map { it.date }.distinct().sorted()
-        val at = dates.indexOf(ordered.map { it.date }.sorted()[ordered.size / 2])
-        fun near(a: LocalDate, b: LocalDate) = abs(ChronoUnit.DAYS.between(a, b)) <= 400
-        var from = at
-        while (from > 0 && near(dates[from - 1], dates[from])) from--
-        var to = at
-        while (to < dates.lastIndex && near(dates[to], dates[to + 1])) to++
-        val kept = ordered.filter { it.date in dates[from]..dates[to] }
+        val reversed = inRange.first().date > inRange.last().date ||
+            (inRange.first().date == inRange.last().date && fits(inRange.reversed()) > fits(inRange))
+        val kept = if (reversed) inRange.reversed() else inRange
 
         val anyNegative = kept.any { it.negative }
         val lines = kept.mapIndexed { i, l ->
@@ -230,7 +236,8 @@ object StatementParser {
                 val role = role(v) ?: continue
                 if (role !in map) map[role] = c
             }
-            val cols = Columns(map)
+            val side = map[Role.BALANCE]?.plus(1)?.takeIf { it != map[Role.TYPE] && (cells[it] as? String)?.let(::role) == Role.TYPE }
+            val cols = Columns(map, side)
             if (cols.usable && (best == null || map.size > best.second.map.size)) best = r to cols
             if (best != null && r > best.first + 5) break
         }

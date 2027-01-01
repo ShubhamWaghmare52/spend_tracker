@@ -64,7 +64,15 @@ class WrappedTest {
             t("2026-09-06", 700, null, "Income", TxnType.CREDIT), // not spending
             t("2026-10-02", 50, "Swiggy", "Food"), // this month
         )
-        assertEquals(10000L, Wrapped.spentBefore(txns, YearMonth.of(2026, 10), throughDay = 10, zone = ZoneOffset.UTC))
-        assertEquals(50000L, Wrapped.spentBefore(txns, YearMonth.of(2026, 10), throughDay = null, zone = ZoneOffset.UTC))
+        assertEquals(10000L, Wrapped.spentBefore(txns, YearMonth.of(2026, 10), now = java.time.LocalDate.of(2026, 10, 10).atTime(23, 59).toInstant(ZoneOffset.UTC).toEpochMilli(), zone = ZoneOffset.UTC))
+        assertEquals(50000L, Wrapped.spentBefore(txns, YearMonth.of(2026, 10), now = null, zone = ZoneOffset.UTC))
+    }
+
+    @Test fun oneShopSpelledTwoWaysIsOneShop() {
+        val w = Wrapped.compute(
+            listOf(t("2026-10-03", 300, "SWIGGY", "Food"), t("2026-10-10", 300, "Swiggy", "Food"), t("2026-10-11", 500, "Amazon", "Shopping")),
+            YearMonth.of(2026, 10), ZoneOffset.UTC,
+        )!!
+        assertEquals(listOf<Any?>("Swiggy", 60_000L, "Swiggy", 2), listOf(w.topMerchant, w.topMerchantPaise, w.mostVisited, w.visits))
     }
 }

@@ -85,7 +85,8 @@ object RecurringDetector {
         if ('@' in m || (' ' !in m && qrHandle.containsMatchIn(m))) return null
         val words = m.lowercase().split(Regex("[^a-z]+")).filter { it.length >= 3 }
         val first = words.firstOrNull() ?: return null
-        if (first in genericFirstWords) {
+        // Two people can share a first name; two spellings of one bill rarely share more than the first word.
+        if (first in genericFirstWords || (Categorizer.looksLikePerson(m) && Categorizer.ruleCategory(m) == null)) {
             val second = words.getOrNull(1) ?: return null
             return "$first $second"
         }

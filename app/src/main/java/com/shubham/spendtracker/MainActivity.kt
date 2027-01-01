@@ -477,7 +477,8 @@ class MainActivity : FragmentActivity() {
                         if (page == Page.MAIN && tab == TAB_PAYMENTS) {
                             ExtendedFloatingActionButton(
                                 onClick = { addingPayment = true },
-                                icon = { Icon(Icons.Filled.Add, null) },
+                                // Material leaves the text out for screen readers, so the icon names the button.
+                                icon = { Icon(Icons.Filled.Add, contentDescription = "Add payment") },
                                 text = { Text("Add payment") },
                             )
                         }

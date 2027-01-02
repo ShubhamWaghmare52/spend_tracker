@@ -18,6 +18,7 @@ class PayeeNamesTest {
         assertEquals("Zomato", d("ZOMATO PVT LTD"))
         assertEquals("Bundl Technologies", d("BUNDL TECHNOLOGIES PRIVATE LIMITED"))
         assertEquals("L&T Finance", d("L&TFINANCELIMITED"))
+        assertEquals("Airtel Unlimited", d("AIRTEL UNLIMITED"))
     }
 
     @Test fun theSurnameLimStays() {
@@ -77,10 +78,5 @@ class PayeeNamesTest {
 
     @Test fun peopleWithBrandLikeLettersAreNotRenamed() {
         assertEquals("Uberoi Rahul", d("uberoi.rahul@okaxis"))
-    }
-
-    @Test fun onlyRealCompanyEndingsAreDropped() {
-        assertEquals("Airtel Unlimited", PayeeNames.display("AIRTEL UNLIMITED"))
-        assertEquals("L&T Finance", PayeeNames.display("L&TFINANCELIMITED"))
     }
 }

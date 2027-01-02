@@ -6,7 +6,6 @@ import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.time.LocalDate

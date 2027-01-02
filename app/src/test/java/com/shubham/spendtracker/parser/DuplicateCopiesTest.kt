@@ -1,6 +1,7 @@
 package com.shubham.spendtracker.parser
 
 import com.shubham.spendtracker.data.Transaction
+import com.shubham.spendtracker.data.bobTxn
 import com.shubham.spendtracker.insights.Balances
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,5 +89,11 @@ class DuplicateCopiesTest {
         assertTrue(Balances.gaps(doubled).isEmpty())
         val removed = Deduper.copies(doubled).map { it.second }.toSet()
         assertTrue(Balances.gaps(doubled - removed).isEmpty())
+    }
+
+    @Test fun twoIdenticalStatementLinesAreTwoPayments() {
+        val a = bobTxn(source = TxnSource.STATEMENT, app = "Statement: SBI", raw = "same line")
+        assertEquals(false, Deduper.sameRecord(a, a.copy(id = 2, timestamp = a.timestamp + 1000)))
+        assertEquals(true, Deduper.sameRecord(a, a.copy(id = 2)))
     }
 }

@@ -58,7 +58,30 @@ class UiPolishTest {
         rawText = "Paid Rs 250 to Swiggy",
     )
 
-    @Test fun emptyStatesShowHelpfulGuidance() {
+    private fun showSettings(onToggleLock: (Boolean) -> Unit = {}) = rule.setContent {
+        SpendTheme {
+            SettingsScreen(
+                settings = AppSettings.Values(),
+                versionName = "1.0",
+                onToggleLock = onToggleLock,
+                onToggleHideAmounts = {},
+                onToggleShowBalances = {},
+                onToggleUnusualAlerts = {},
+                onThemeChange = {},
+                onPaletteChange = {},
+                onReportProblem = {},
+                backup = AutoBackup.State(),
+                onChooseBackupFolder = {},
+                onBackUpNow = {},
+                onTurnOffBackup = {},
+                lastStatementImport = 0L,
+                onImportStatement = {},
+                onImportGooglePay = {},
+            )
+        }
+    }
+
+    @Test fun budgetsEmptyStateShowsHelpfulGuidance() {
         rule.setContent {
             SpendTheme {
                 BudgetsScreen(txns = emptyList(), budgets = emptyMap(), onSetBudget = { _, _ -> })
@@ -117,33 +140,12 @@ class UiPolishTest {
     }
 
     @Test fun settingsHasSectionHeadingsAndInfoLabels() {
-        rule.setContent {
-            SpendTheme {
-                SettingsScreen(
-                    settings = AppSettings.Values(),
-                    versionName = "1.17.1",
-                    onToggleLock = {},
-                    onToggleHideAmounts = {},
-                    onToggleShowBalances = {},
-                    onToggleUnusualAlerts = {},
-                    onThemeChange = {},
-                    onPaletteChange = {},
-                    onReportProblem = {},
-                    backup = AutoBackup.State(),
-                    onChooseBackupFolder = {},
-                    onBackUpNow = {},
-                    onTurnOffBackup = {},
-                    lastStatementImport = 0L,
-                    onImportStatement = {},
-                    onImportGooglePay = {},
-                )
-            }
-        }
+        showSettings()
         rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit)).onFirst().assertExists()
         rule.onNodeWithContentDescription("About App lock").assertExists()
     }
 
-    @Test fun transactionsUsesSinglePaneOnPhoneAndTwoPaneOnFoldableOrTablet() {
+    @Test fun transactionsUsesSinglePaneOnPhone() {
         val txns = listOf(sampleTxn())
         rule.setContent {
             SpendTheme {
@@ -177,28 +179,7 @@ class UiPolishTest {
 
     @Test fun settingsInfoButtonOpensItsDialogInsteadOfTogglingTheRow() {
         var lock = false
-        rule.setContent {
-            SpendTheme {
-                SettingsScreen(
-                    settings = AppSettings.Values(),
-                    versionName = "1.17.1",
-                    onToggleLock = { lock = !lock },
-                    onToggleHideAmounts = {},
-                    onToggleShowBalances = {},
-                    onToggleUnusualAlerts = {},
-                    onThemeChange = {},
-                    onPaletteChange = {},
-                    onReportProblem = {},
-                    backup = AutoBackup.State(),
-                    onChooseBackupFolder = {},
-                    onBackUpNow = {},
-                    onTurnOffBackup = {},
-                    lastStatementImport = 0L,
-                    onImportStatement = {},
-                    onImportGooglePay = {},
-                )
-            }
-        }
+        showSettings(onToggleLock = { lock = !lock })
         rule.onNodeWithContentDescription("About App lock").performScrollTo().performClick()
         org.junit.Assert.assertFalse("info click toggled the row", lock)
         rule.onNodeWithText("OK").assertExists()

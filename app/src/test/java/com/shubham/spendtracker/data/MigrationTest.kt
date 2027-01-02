@@ -26,57 +26,29 @@ class MigrationTest {
     @get:Rule
     val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), AppDatabase::class.java)
 
-    @Test fun fromVersion2() {
-        helper.createDatabase(name, 2).use { db ->
-            db.execSQL(
-                "INSERT INTO transactions (id, amountPaise, type, merchant, accountLast4, source, sourceApp, timestamp, upiRef, category, rawText, note, tags) " +
-                    "VALUES (1, 25000, 'DEBIT', 'Swiggy', '1234', 'SMS', 'AD-HDFCBK-S', 1760000000000, NULL, 'Food', 'Sent Rs.250', 'lunch', 'Work')",
-            )
-            db.execSQL("INSERT INTO splits (txnId, person, sharePaise, settledAt) VALUES (1, 'Rahul', 12500, NULL)")
-        }
-        helper.runMigrationsAndValidate(name, 6, true, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6).close()
-        assertSurvives()
-    }
+    @Test fun fromVersion2() = upgradeFrom(2)
+    @Test fun fromVersion3() = upgradeFrom(3)
+    @Test fun fromVersion4() = upgradeFrom(4)
+    @Test fun fromVersion5() = upgradeFrom(5)
 
-    @Test fun fromVersion3() {
-        helper.createDatabase(name, 3).use { db ->
-            db.execSQL(
-                "INSERT INTO transactions (id, amountPaise, type, merchant, accountLast4, source, sourceApp, timestamp, upiRef, category, rawText, note, tags) " +
-                    "VALUES (1, 25000, 'DEBIT', 'Swiggy', '1234', 'SMS', 'AD-HDFCBK-S', 1760000000000, NULL, 'Food', 'Sent Rs.250', 'lunch', 'Work')",
-            )
-            db.execSQL("INSERT INTO splits (txnId, person, sharePaise, settledAt) VALUES (1, 'Rahul', 12500, NULL)")
-        }
-        helper.runMigrationsAndValidate(name, 6, true, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6).close()
-        assertSurvives()
-    }
+    private val migrations = arrayOf(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6)
 
-    @Test fun fromVersion4() {
-        helper.createDatabase(name, 4).use { db ->
+    private fun upgradeFrom(version: Int) {
+        helper.createDatabase(name, version).use { db ->
             db.execSQL(
                 "INSERT INTO transactions (id, amountPaise, type, merchant, accountLast4, source, sourceApp, timestamp, upiRef, category, rawText, note, tags) " +
                     "VALUES (1, 25000, 'DEBIT', 'Swiggy', '1234', 'SMS', 'AD-HDFCBK-S', 1760000000000, NULL, 'Food', 'Sent Rs.250', 'lunch', 'Work')",
             )
             db.execSQL("INSERT INTO splits (txnId, person, sharePaise, settledAt) VALUES (1, 'Rahul', 12500, NULL)")
         }
-        helper.runMigrationsAndValidate(name, 6, true, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6).close()
-        assertSurvives()
-    }
-
-    @Test fun fromVersion5() {
-        helper.createDatabase(name, 5).use { db ->
-            db.execSQL(
-                "INSERT INTO transactions (id, amountPaise, type, merchant, accountLast4, source, sourceApp, timestamp, upiRef, category, rawText, note, tags) " +
-                    "VALUES (1, 25000, 'DEBIT', 'Swiggy', '1234', 'SMS', 'AD-HDFCBK-S', 1760000000000, NULL, 'Food', 'Sent Rs.250', 'lunch', 'Work')",
-            )
-            db.execSQL("INSERT INTO splits (txnId, person, sharePaise, settledAt) VALUES (1, 'Rahul', 12500, NULL)")
-        }
-        helper.runMigrationsAndValidate(name, 6, true, AppDatabase.MIGRATION_5_6).close()
+        // Only the steps from this version on, so a missing one fails here.
+        helper.runMigrationsAndValidate(name, 6, true, *migrations.filter { it.startVersion >= version }.toTypedArray()).close()
         assertSurvives()
     }
 
     private fun assertSurvives() = runBlocking {
         val db = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6)
+            .addMigrations(*migrations)
             .allowMainThreadQueries()
             .build()
         try {

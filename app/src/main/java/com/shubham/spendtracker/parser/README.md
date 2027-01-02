@@ -106,6 +106,7 @@ Run from the repository root:
 ./gradlew :app:testDebugUnitTest --tests 'com.shubham.spendtracker.parser.*'
 ```
 
-Add new bank formats to `BankCorpusTest`. Other coverage is in `ParserTest`, `UpcomingParserTest`,
+Add new bank formats to `BankCorpusTest`. Other coverage is in `SmsParserTest`, `NotificationParserTest`,
+`DeduperTest`, `CategorizerTest`, `HandleNamesTest`, `UpcomingParserTest`,
 `DuplicateCopiesTest`, `CategorizerSortTest`, `SkipReasonTest` and `TruncatedPayeeTest`, plus
 `ui/BankLabelTest.kt` for labels.

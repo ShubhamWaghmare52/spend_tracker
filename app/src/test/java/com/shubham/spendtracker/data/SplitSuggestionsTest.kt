@@ -84,4 +84,20 @@ class SplitSuggestionsTest {
         val recorded = listOf(c1, c2).map { Split(txnId = a.id, person = it.merchant!!, sharePaise = it.amountPaise, settledAt = it.timestamp) }
         assertTrue(SplitSuggestions.find(listOf(a, b, c1, c2), recorded, now).isEmpty())
     }
+
+    @Test fun aSplitNeverHasMorePayersThanShares() {
+        val now = 1_800_000_000_000L
+        val bill = bobTxn(paise = 20_000, merchant = "Cafe Leopold", ts = now - 1000_000, category = "Food", id = 1)
+        val credits = listOf("Asha Rao", "Ravi Jain", "Neha Shah").mapIndexed { i, n -> bobTxn(10_000, TxnType.CREDIT, n, now - 900_000 + i, Categorizer.INCOME, id = 10L + i) }
+        val found = SplitSuggestions.find(listOf(bill) + credits, emptyList(), now)
+        assertTrue(found.all { it.payers.size <= it.ways })
+    }
+
+    @Test fun aSettledCreditStaysUsedWhenAReScanShiftsItsTime() {
+        val now = 1_800_000_000_000L
+        val bill = bobTxn(paise = 20_000, merchant = "Cafe Leopold", ts = now - 1_000_000, category = "Food", id = 1)
+        val credit = bobTxn(10_000, TxnType.CREDIT, "Asha Rao", now - 900_000, Categorizer.INCOME, id = 2)
+        val used = Split(txnId = 99, person = "Asha Rao", sharePaise = 10_000, settledAt = credit.timestamp - 7_000)
+        assertTrue(SplitSuggestions.find(listOf(bill, credit), listOf(used), now).isEmpty())
+    }
 }

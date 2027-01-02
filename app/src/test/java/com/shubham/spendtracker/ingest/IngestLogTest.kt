@@ -1,7 +1,5 @@
 package com.shubham.spendtracker.ingest
 
-import com.shubham.spendtracker.parser.Deduper
-import com.shubham.spendtracker.parser.TxnType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,9 +26,5 @@ class IngestLogTest {
         // Interleaved notifications don't reset each other's repeat window.
         assertTrue(IngestLog.isRepeat("bhim|Win|₹50", now = 1_600))
         assertFalse(IngestLog.isRepeat("bhim|Other", now = 60_000))
-    }
-
-    @Test fun hyphenatedAutoPayIsAStandingDebit() {
-        assertTrue(Deduper.isStandingDebit(TxnType.DEBIT, "Rs 1999 debited via Debit Card XX2207 for Auto-Pay ID Abc123"))
     }
 }

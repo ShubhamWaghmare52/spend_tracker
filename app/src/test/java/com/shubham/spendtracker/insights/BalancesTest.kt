@@ -3,6 +3,7 @@ package com.shubham.spendtracker.insights
 import com.shubham.spendtracker.data.LowBalance
 import com.shubham.spendtracker.data.ManualPayment
 import com.shubham.spendtracker.data.Transaction
+import com.shubham.spendtracker.data.bobTxn
 import com.shubham.spendtracker.parser.Deduper
 import com.shubham.spendtracker.parser.ParsedTxn
 import com.shubham.spendtracker.parser.TxnSource
@@ -253,5 +254,12 @@ class BalancesTest {
             txn(2, TxnType.DEBIT, 10_000, "Statement: Canara Bank", "Canara Bank statement, 2026-10-01: X", "5882", TxnSource.STATEMENT),
         )
         assertEquals(990_000L, Balances.latest(rows).single().balancePaise)
+    }
+
+    @Test fun aHandAddedPaymentStaysOnItsBankAfterItsSmsArrives() {
+        val sms = bobTxn(ts = 1_000L, raw = "Rs.500 debited from A/c XX1319. Avl Bal: Rs.1000.00")
+        val manual = bobTxn(ts = 100_000L, source = TxnSource.MANUAL, app = "${ManualPayment.SOURCE} + JD-BOBSMS-S", raw = ManualPayment.RAW_TEXT)
+        val b = Balances.latest(listOf(sms, manual)).single()
+        assertEquals("Bank of Baroda" to 50_000L, b.bank to b.balancePaise)
     }
 }

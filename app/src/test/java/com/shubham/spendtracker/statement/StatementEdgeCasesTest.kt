@@ -1,7 +1,6 @@
 package com.shubham.spendtracker.statement
 
 import com.shubham.spendtracker.data.Transaction
-import com.shubham.spendtracker.parser.Categorizer
 import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
 import org.junit.Assert.assertEquals

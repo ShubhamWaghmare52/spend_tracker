@@ -105,7 +105,7 @@ Each package has its own README describing its interface, invariants and side ef
 [ui](app/src/main/java/com/shubham/spendtracker/ui/README.md).
 The root package ([README](app/src/main/java/com/shubham/spendtracker/README.md)) holds the app itself: `MainActivity`, `SpendApp`, `AppLock` and `LockTimer`.
 
-Parsing, recurring-payment detection, the monthly summary and the CSV format are plain Kotlin with no Android dependencies (statement PDFs use PdfBox-Android), and they are covered by unit tests in `app/src/test`. To support a new bank format, add an example message (with the numbers changed) to `ParserTest.kt`, make it pass, and bump `PARSER_VERSION` in `MainActivity` so existing installs re-scan their SMS.
+Parsing, recurring-payment detection, the monthly summary and the CSV format are plain Kotlin with no Android dependencies (statement PDFs use PdfBox-Android), and they are covered by unit tests in `app/src/test`. To support a new bank format, add an example message (with the numbers changed) to `BankCorpusTest.kt`, make it pass, and bump `PARSER_VERSION` in `MainActivity` so existing installs re-scan their SMS.
 
 ## Diagnostics and problem reports
 

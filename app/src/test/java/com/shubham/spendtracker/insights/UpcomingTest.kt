@@ -2,8 +2,11 @@ package com.shubham.spendtracker.insights
 
 import com.shubham.spendtracker.data.Transaction
 import com.shubham.spendtracker.data.UpcomingDebit
+import com.shubham.spendtracker.data.bobTxn
 import com.shubham.spendtracker.parser.TxnSource
 import com.shubham.spendtracker.parser.TxnType
+import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -77,5 +80,23 @@ class UpcomingTest {
         val coming = Upcoming.pending(listOf(notice(19_900)), emptyList(), emptyList(), due - day / 2)
         val left = Upcoming.unannounced(listOf(repeat("CloudBox", 0), repeat("StreamFlix", 2)), coming, zone)
         assertEquals(listOf("CloudBox"), left.map { it.merchant })
+    }
+
+    private val dueDay = LocalDate.of(2026, 12, 10).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    private val hour = 3_600_000L
+
+    @Test fun twoNamesForOneDebitAreStillOne() {
+        val stored = listOf("ACME", "ACME HOME LOANS", null).mapIndexed { i, p ->
+            UpcomingDebit(i + 1L, 50_000, p, dueDay, "1319", "JD-BOBSMS-S", dueDay - i * hour, "x")
+        }
+        assertEquals(1, Upcoming.pending(stored, emptyList(), emptyList(), dueDay - hour).size)
+    }
+
+    @Test fun oneDebitPaysOneNotice() {
+        val stored = listOf(0, 1).map { UpcomingDebit(it + 1L, 50_000, null, dueDay + it * 24 * hour, "1319", "JD-BOBSMS-S", dueDay - 24 * hour, "x") }
+        val paid = bobTxn(merchant = "ACH", ts = dueDay + 14 * hour)
+        val left = Upcoming.pending(stored, listOf(paid), emptyList(), dueDay + 15 * hour)
+        assertEquals(listOf(2L), left.map { it.notice.id })
     }
 }

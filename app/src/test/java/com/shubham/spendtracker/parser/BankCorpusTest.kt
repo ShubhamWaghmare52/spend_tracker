@@ -1,7 +1,5 @@
 package com.shubham.spendtracker.parser
 
-import com.shubham.spendtracker.parser.bankName
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,6 +45,7 @@ class BankCorpusTest {
 
         // ICICI Bank
         Case("ICICI Bank", "AX-ICICIT-S", "ICICI Bank Acct XX908 debited for Rs 349.00 on 02-Nov-26; ZEPTO MARKETPLACE credited. UPI:630144443333. Call 18002662 for dispute. SMS BLOCK 908 to 9215676766.", D, 34900, "ZEPTO MARKETPLACE", "908", "630144443333"),
+        Case("ICICI Bank", "AX-ICICIT-S", "ICICI Bank Acct XX901 debited for Rs 1,499.00 on 12-Jan-25; uber.rides@icici credited. UPI:501234567891. Call 18002662 for dispute.", D, 149900, account = "901"),
         Case("ICICI Bank", "VM-ICICIB-S", "INR 2,150.00 spent using ICICI Bank Card XX6623 on 01-Nov-26 on IND*BIGBASKET. Avl Limit: INR 81,420.00. If not you, call 1800 2662/SMS BLOCK 6623 to 9215676766", D, 215000, "IND*BIGBASKET", "6623"),
         Case("ICICI Bank", "AX-ICICIT-S", "Dear Customer, Acct XX908 is credited with Rs 1,200.00 on 31-Oct-26 from SUNITA RAO. UPI:630133332222-ICICI Bank.", C, 120000, "SUNITA RAO", "908", "630133332222"),
 
@@ -137,6 +136,7 @@ class BankCorpusTest {
         Case("Airtel Payments Bank", "AD-AIRBNK-S", "Rs.150.00 debited from your Airtel Payments Bank a/c 9988 for UPI txn to mobilerecharge@airtel. Ref no 630100008888. Bal Rs.420.55", D, 15000, account = "9988", ref = "630100008888"),
         Case("NSDL Payments Bank", "AD-NSDLPB-S", "A/c XX5051 debited Rs 99.00 on 02-Nov-26 for linked pharmacy@oksbi. UPI Ref 630100009999 - NSDLPB", D, 9900, account = "5051", ref = "630100009999"),
         Case("India Post Payments Bank", "AX-IPPBMB-S", "A/C X4821 Debit Rs.150.00 for UPI to shankar anna p on 02-11-26 Ref 630100001234. Avl Bal Rs.2,310.45. If not you? SMS FREEZE \"full a/c\" to 7669300000-IPPB", D, 15000, "shankar anna p", "4821", "630100001234"),
+        Case("India Post Payments Bank", "AX-IPPBMB-S", "A/C X4821 Credit Rs.500.00 for UPI from ravi kumar on 24-10-26 Ref 666364638462. Avl Bal Rs.2,810.45 -IPPB", C, 50000, "ravi kumar"),
         Case("Post Office Savings", "BV-DOPBNK-S", "Account  No. XXXXXXXX7710 CREDIT with amount Rs. 1550.00 on 01-11-2026. Balance: Rs.12000.00. [S92240001]", C, 155000, account = "7710"),
         Case("Slice", "JD-SLICEIT-S", "Rs. 1,000 received in slice A/c xx3301 on 01-Nov-26 from VIKRAM SINGH via UPI (Ref ID: 630100002345). Avl. Bal. Rs. 1,203.56 - slice", C, 100000, "VIKRAM SINGH", "3301", "630100002345"),
 
@@ -184,25 +184,5 @@ class BankCorpusTest {
     @Test fun everyBankSenderHasAName() {
         val unnamed = cases.filter { it.type != null }.map { it.sender }.distinct().filter { bankName(it) == null }
         assertTrue("No bank name for: $unnamed", unnamed.isEmpty())
-    }
-
-    @Test fun aMandateReceivedForProcessingIsNotIncome() {
-        val sms = "Auto Pay HDFC Bank NACH Mandate : Rs. 15000.00 UMRN:HDFC7000000000001234 To:NORTHSTAR FINANCE LTD Freq MNTH received today for processing."
-        assertEquals(null, SmsParser.parse("VM-HDFCBK-S", sms, 0L))
-        assertEquals(true, SmsParser.isMandateNotice(sms))
-        assertEquals(false, SmsParser.isMandateNotice("UPDATE: INR 5,000.00 debited from HDFC Bank XX1234 on 03-DEC-26. Info: ACH D- NORTHSTAR-X. Avl bal:INR 354.75"))
-    }
-
-    @Test fun hdfcCreditsNameTheirSender() {
-        val imps = SmsParser.parse("JM-HDFCBK-S", "Received!\nINR 24,000.00 in HDFC Bank A/c xx1234\nOn 08-12-26\nFor IMPS -ACME STUDIO THE HOUSE OF- 650000000901\nAvl bal INR 25,785.09", 0L)!!
-        assertEquals(listOf("ACME STUDIO THE HOUSE OF", "650000000901", 2_400_000L), listOf(imps.merchant, imps.upiRef, imps.amountPaise))
-        val tpt = SmsParser.parse("JD-HDFCBK-S", "Update! INR 50,000.00 deposited in HDFC Bank A/c XX1234 on 02-SEP-26 for XXXXXXXXXX9999-TPT-Site Project-R K DESAI AND CO.Avl bal INR 55,000.84. Cheque deposits in A/C are subject to clearing", 0L)!!
-        assertEquals("R K DESAI AND CO", tpt.merchant)
-        assertEquals(TxnType.CREDIT, tpt.type)
-    }
-
-    @Test fun shopTerminalIdsAreNotPeople() {
-        for (id in listOf("paytm.d90000001@pty", "amznplshop100001@apl")) assertEquals(Categorizer.OTHER, Categorizer.categorize(TxnType.DEBIT, id, ""))
-        assertEquals(Categorizer.TRANSFERS, Categorizer.categorize(TxnType.DEBIT, "paytm.dinesh@ptys", ""))
     }
 }

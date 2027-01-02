@@ -89,8 +89,7 @@ Run from the repository root:
 ./gradlew :app:testDebugUnitTest --tests 'com.shubham.spendtracker.ingest.*'
 ```
 
-`IngestLogTest` covers number masking and repeat detection, and `WrongReadingMaskTest` covers `maskMessage`
-(as does `DataEdgeCasesTest`, in the `data` tests).
+`IngestLogTest` covers number masking and repeat detection, and `WrongReadingMaskTest` covers `maskMessage`.
 `SmsReceiver`, `PaymentNotificationListener` and `InboxBackfill` have no unit tests in this package. To check
 them on a device, read the log:
 
